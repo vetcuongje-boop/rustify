@@ -1,0 +1,39 @@
+name: iOS
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: macos-15
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - name: Check for iOS
+        run: |
+          set -o pipefail
+          cargo check --target aarch64-apple-ios -p rustify --keep-going --message-format=short 2>&1 | tee check.log
+      - name: Report errors
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          text = "".join(l for l in open("check.log", errors="replace") if "warning" not in l and "Checking" not in l and "Compiling" not in l and "Download" not in l)[-12000:]
+          print("::error title=cargo check::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          PY
