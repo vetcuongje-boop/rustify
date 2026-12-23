@@ -3119,6 +3119,8 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "pollster",
  "smithay-clipboard",
  "unicode-segmentation",
@@ -3191,11 +3193,15 @@ dependencies = [
 name = "rustify-audio"
 version = "0.1.8"
 dependencies = [
+ "block2 0.6.2",
  "claxon",
  "cpal",
  "futures",
  "lewton",
  "libc",
+ "objc2 0.6.5",
+ "objc2-avf-audio",
+ "objc2-foundation 0.3.2",
  "pulseaudio",
  "serde",
  "symphonia",

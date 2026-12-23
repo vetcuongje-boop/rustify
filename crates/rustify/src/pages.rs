@@ -386,11 +386,11 @@ impl Desk {
                 if !css::spotify() {
                     ui.space(8.)
                 }
-                let art = h.rows.art && ui.available_width() >= TIGHT;
+                let art = h.rows.art && self.covers_fit(ui);
                 self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
             }
             _ => {
-                let art = h.rows.art && ui.available_width() >= TIGHT;
+                let art = h.rows.art && self.covers_fit(ui);
                 self.rows(ui, Rows { art, order: None, ..h.rows });
                 if let Page::Album(a) = p {
                     ui.space(16.);
@@ -399,12 +399,16 @@ impl Desk {
             }
         }
     }
+    /// Whether songs keep their covers. On a phone they do, and give up everything else.
+    pub fn covers_fit(&self, ui: &Ui) -> bool {
+        self.v.phone || ui.available_width() >= TIGHT
+    }
     fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
         let choices: &[PlaylistSort] = if liked { &LIKED_SORTS } else { &PLAYLIST_SORTS };
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
-        let flat = css::spotify();
+        let flat = css::spotify() && !self.v.phone;
         // There it stands at the end of the line of buttons above.
         let a = if flat { self.v.head_actions } else { row(ui, 38.) };
         self.v.head_actions = a;
@@ -693,7 +697,7 @@ impl Desk {
     fn some_rows(&mut self, ui: &mut Ui, list: Rows, few: usize) {
         let (all, key) = (list.tracks.len(), format!("{:?}", self.route));
         let open = self.v.opened.contains(&key);
-        let art = ui.available_width() >= TIGHT;
+        let art = self.covers_fit(ui);
         self.rows(ui, Rows { limit: if open { usize::MAX } else { few }, art, ..list });
         if all > few {
             ui.space(8.);
@@ -1092,7 +1096,7 @@ impl Desk {
                     section_title(ui, tr("All songs"));
                     ui.space(8.);
                     self.v.search_list = Some((ListKind::Tracks, ui.next_pos().y));
-                    let art = ui.available_width() >= TIGHT;
+                    let art = self.covers_fit(ui);
                     self.rows(
                         ui,
                         Rows {
@@ -1115,7 +1119,7 @@ impl Desk {
                 section_title(ui, tr("Tracks"));
                 ui.space(8.);
                 self.v.search_list = Some((ListKind::Tracks, ui.next_pos().y));
-                let art = ui.available_width() >= TIGHT;
+                let art = self.covers_fit(ui);
                 self.rows(
                     ui,
                     Rows {

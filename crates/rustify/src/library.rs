@@ -183,8 +183,8 @@ impl Desk {
     /// What the library is searched for. The field on top of the Spotify version leaves it alone.
     fn library_filter(&self) -> &str {
         match () {
-            _ if self.v.library_search && !self.v.rail => &self.v.library_query,
-            _ if css::spotify() => "",
+            _ if self.v.library_search && (!self.v.rail || self.v.phone) => &self.v.library_query,
+            _ if css::spotify() || self.v.phone => "",
             _ => &self.v.query,
         }
     }
@@ -621,11 +621,20 @@ impl Desk {
         ui.space(12.);
         if root && self.v.rail {
             let a = Rect::from_min_size(ui.next_pos(), vec2(ui.available_width(), 32.));
-            let kinds = self.kinds(ui, sub(a, 0., 0., (a.width() - 80.).min(480.), 28.));
+            let phone = self.v.phone;
+            let kinds = self.kinds(ui, sub(a, 0., 0., (a.width() - if phone { 116. } else { 80. }).min(480.), 28.));
             row(ui, kinds);
+            if phone && icon(ui, "search", sub(a, a.width() - 104., -2., 32., 32.), Icon::Search, tr("Search in Library"), self.v.library_search) {
+                self.search_library(ui.ctx, !self.v.library_search)
+            }
             self.sort_button(ui, sub(a, a.width() - 68., -2., 32., 32.), tr("Sort"));
             if icon(ui, "create", sub(a, a.width() - 32., -2., 32., 32.), Icon::Plus, tr("Create playlist or folder"), false) {
                 self.popup(ui.ctx, Menu::Create)
+            }
+            if phone && self.v.library_search {
+                ui.space(12.);
+                let a = row(ui, 40.);
+                self.library_field(ui, a)
             }
             ui.space(16.);
         }
@@ -694,6 +703,8 @@ impl Desk {
         let (w, h) = (ui.available_width(), self.look.row);
         let ts = list.tracks;
         let len = list.order.map_or(ts.len(), |o| o.len().min(ts.len()));
+        // On a phone a row is a cover, two lines of text and the button of its menu.
+        let slim = self.v.phone;
         let album = w > 640.
             && !list.uri.starts_with("spotify:album:")
             && ts.iter().take(30).any(|t| t.album.as_ref().is_some_and(|a| !a.name.is_empty()));
@@ -709,16 +720,20 @@ impl Desk {
         let added = w > 760. && (liked_page || flat && ts.iter().take(30).any(|t| !t.added_at.is_empty()));
         const DATE_W: f32 = 132.;
         let time_x = w - 92.;
-        let cols_right = time_x - 40.;
+        let cols_right = if slim { w - 36. } else { time_x - 40. };
         let date_x = if added { cols_right - DATE_W } else { cols_right };
         let plays_x = if plays { date_x - if flat && added { 28. } else { 8. } - 96. } else { date_x };
-        let text_x = if list.art { 46. + h } else { 46. };
+        let text_x = match (slim, list.art) {
+            (false, art) => 46. + if art { h } else { 0. },
+            (true, true) => 56.,
+            (true, false) => 34.,
+        };
         let free = plays_x - text_x - 8. - tempo_w;
         let title_w = (if album { free * 0.57 } else { free }).max(60.);
         let tempo_x = text_x + title_w + 18.;
         let album_x = tempo_x + tempo_w;
         // Spotify leaves the popular songs of an artist without one.
-        let names = if flat { !list.uri.starts_with("spotify:artist:") } else { album || plays || added || mix };
+        let names = !slim && if flat { !list.uri.starts_with("spotify:artist:") } else { album || plays || added || mix };
         if names {
             let a = row(ui, if flat { 36. } else { 26. });
             let size = if flat { 14. } else { 12. };
@@ -777,22 +792,31 @@ impl Desk {
             } else {
                 ui.painter().fill(b, h * 0.24, Color::white(0.075 * hover).lerp(accent_color().fade(0.13), if on { 1. } else { 0. }))
             }
-            let index = mid(0., 42.);
-            if hover > 0.01 {
+            let index = mid(0., if slim { 26. } else { 42. });
+            // A cover takes the place of the number on a phone.
+            let number = !slim || !list.art;
+            if number && !slim && hover > 0.01 {
                 let glyph = if self.audio.is_playing() && self.is_here(list.uri, t, i) { Icon::Pause } else { Icon::Play };
                 ui.painter().icon(index.center(), 17., glyph, WHITE.fade(hover));
             }
-            if on && hover < 0.99 {
+            let hover = if slim { 0. } else { hover };
+            if number && on && hover < 0.99 {
                 let old = ui.opacity;
                 ui.opacity *= 1. - hover;
                 bars(ui, index.center(), 15., self.audio.is_playing());
                 ui.opacity = old;
-            } else if hover < 0.99 {
+            } else if number && hover < 0.99 {
                 center(ui, index, &(i + 1).to_string(), if flat { 16. } else { 13. }, Weight::Regular, muted_color().fade(1. - hover));
             }
             if list.art {
                 let z = if flat { 40. } else { h - 10. };
-                self.cover(ui, sub(b, if flat { 46. } else { 42. }, (b.height() - z) * 0.5, z, z), &t.art, false, Icon::Music);
+                let z = if slim { 44. } else { z };
+                let a = sub(b, if slim { 0. } else if flat { 46. } else { 42. }, (b.height() - z) * 0.5, z, z);
+                self.cover(ui, a, &t.art, false, Icon::Music);
+                if slim && on {
+                    ui.painter().fill(a, 4., Color::black(0.55));
+                    bars(ui, a.center(), 16., self.audio.is_playing())
+                }
             }
             let artists = !t.artist_names.is_empty();
             let y = b.height() * 0.5;
@@ -816,7 +840,7 @@ impl Desk {
             // The player passes over what it cannot play.
             let later = (i + 1..n).filter(|_| mix && t.is_playable()).filter_map(|n| ts.get(list.order.map_or(n, |o| o[n])));
             if let Some(next) = later.into_iter().find(|t| t.is_playable() && !self.track_blocked(t)) {
-                self.transition_chip(ui, id.with("transition"), sub(area, if flat { 46. } else { 42. }, step * i as f32 + h, w - 46., mixer::GAP), list.uri, [t, next])
+                self.transition_chip(ui, id.with("transition"), sub(area, if slim { 0. } else if flat { 46. } else { 42. }, step * i as f32 + h, if slim { w } else { w - 46. }, mixer::GAP), list.uri, [t, next])
             }
             if let Some(al) = t.album.as_ref().filter(|_| album) {
                 let a = mid(album_x, date_x - album_x - 14.);
@@ -833,7 +857,9 @@ impl Desk {
             if let Some(n) = t.playcount.filter(|_| plays) {
                 right(ui, mid(plays_x, 92.), &format_count(n), 13.5, Weight::Regular, MUTED);
             }
-            self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
+            if !slim {
+                self.heart(ui, id.with("like"), sub(b, time_x - 34., y - 17., 34., 34.), t, hover);
+            }
             let time = if t.duration_ms == 0 {
                 "–".into()
             } else if flat && mix {
@@ -841,10 +867,12 @@ impl Desk {
             } else {
                 format_ms(t.duration_ms)
             };
-            right(ui, mid(time_x, 50.), &time, 13.5, Weight::Regular, MUTED);
+            if !slim {
+                right(ui, mid(time_x, 50.), &time, 13.5, Weight::Regular, MUTED);
+            }
             let old = ui.opacity;
-            ui.opacity *= hover;
-            let dots = icon(ui, id.with("dots"), sub(b, w - 38., y - 17., 34., 34.), Icon::Ellipsis, tr("Song options"), false);
+            ui.opacity *= if slim { 1. } else { hover };
+            let dots = icon(ui, id.with("dots"), sub(b, w - if slim { 34. } else { 38. }, y - 17., 34., 34.), Icon::Ellipsis, tr("Song options"), false);
             ui.opacity = old;
             if dots || r.secondary_clicked && !on_artist {
                 self.popup(ui.ctx, Menu::track(t.clone(), source))
@@ -916,7 +944,7 @@ impl Desk {
             };
             state(ui, Icon::Music, title, hint, None);
         } else {
-            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
+            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: self.covers_fit(ui) })
         }
     }
     fn forget_folder(&mut self, path: &str) {
@@ -1087,7 +1115,8 @@ impl Desk {
             self.player.set_auto_advance(!self.audio.auto_advance)
         }
         ui.enabled = enabled;
-        if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
+        // Only Windows decodes these videos fast enough so far.
+        if !MOBILE && self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
             self.extra.canvas ^= true;
             self.save()
         }
@@ -1170,15 +1199,15 @@ impl Desk {
             self.extra.reduce ^= true;
             self.save()
         }
-        if self.setting_switch(ui, tr("Library as covers only"), self.extra.compact) {
+        if !self.v.phone && self.setting_switch(ui, tr("Library as covers only"), self.extra.compact) {
             let next = !self.extra.compact;
             self.fold_library(next)
         }
-        if self.setting_switch(ui, tr("Custom CSS (hot-reload)"), self.extra.custom_css) {
+        if !MOBILE && self.setting_switch(ui, tr("Custom CSS (hot-reload)"), self.extra.custom_css) {
             self.extra.custom_css ^= true;
             self.save();
         }
-        if self.extra.custom_css {
+        if self.extra.custom_css && !MOBILE {
             let css_path = css::default_css_path();
             para(
                 ui,
@@ -1201,6 +1230,16 @@ impl Desk {
             group(ui, tr("Startup and window behavior"));
             self.startup_setting(ui);
         }
+        if !MOBILE {
+            self.window_settings(ui)
+        }
+        self.lyrics_settings(ui);
+        if !MOBILE {
+            self.discord_settings(ui)
+        }
+        self.last_settings(ui)
+    }
+    fn window_settings(&mut self, ui: &mut Ui) {
         #[cfg(not(windows))]
         group(ui, tr("Window"));
         let minimize = self.extra.close_behavior == CloseBehavior::MinimizeToTray;
@@ -1216,6 +1255,8 @@ impl Desk {
                 (true, false) => tr("Closing the window quits Rustify."),
             },
         );
+    }
+    fn lyrics_settings(&mut self, ui: &mut Ui) {
         group(ui, tr("Lyrics"));
         let b = self.setting(ui, tr("Text size"));
         let lyric_sizes = [tr("Small"), tr("Normal"), tr("Large")];
@@ -1271,6 +1312,8 @@ impl Desk {
             self.extra.offset = 0;
             self.save()
         }
+    }
+    fn discord_settings(&mut self, ui: &mut Ui) {
         group(ui, tr("Discord Rich Presence"));
         if self.setting_switch(ui, tr("Share listening activity"), self.extra.discord) {
             self.extra.discord ^= true;
@@ -1302,6 +1345,8 @@ impl Desk {
             ui,
             tr("Uses the Rustify Discord application. The GitHub button is visible to other viewers; Discord hides it from your own profile."),
         );
+    }
+    fn last_settings(&mut self, ui: &mut Ui) {
         group(ui, tr("Storage"));
         let a = self.setting(ui, tr("Cache limit after restart"));
         let limits = [128, 256, 512, 1024, 2048];
@@ -1337,6 +1382,12 @@ impl Desk {
         if self.v.proxy.ready() && action(ui, tr("Apply and reconnect"), Icon::Check, true) {
             self.v.reconnect = self.v.proxy.apply(ui.ctx)
         }
+        if !MOBILE {
+            self.shortcuts(ui)
+        }
+        self.about_settings(ui)
+    }
+    fn shortcuts(&mut self, ui: &mut Ui) {
         group(ui, tr("Keyboard"));
         let columns = if ui.available_width() < 560. { 1 } else { 2 };
         let half = ui.available_width() / columns as f32;
@@ -1348,6 +1399,8 @@ impl Desk {
                 text(ui, sub(a, x + 102., 0., half - 110., 26.), tr(what), 14., Weight::Regular, MUTED);
             }
         }
+    }
+    fn about_settings(&mut self, ui: &mut Ui) {
         group(ui, tr("About Rustify"));
         let about = tf(
             "Rustify {version} is independent of Spotify AB.",
@@ -1361,6 +1414,15 @@ impl Desk {
             self.v.copy_debug_info = true
         }
         para(ui, tr("For bug reports: this build, your system and how playback does. No account, file or song names."));
+        if !MOBILE {
+            self.update_settings(ui)
+        }
+        ui.hyperlink(
+            tr("View license"),
+            "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+        );
+    }
+    fn update_settings(&mut self, ui: &mut Ui) {
         let u = row(ui, 42.);
         let checking = self.updater.checking();
         let spinning = checking && !self.extra.reduce;
@@ -1389,10 +1451,6 @@ impl Desk {
         }
         #[cfg(windows)]
         crate::setup::portable_action(ui, &mut self.setup_child);
-        ui.hyperlink(
-            tr("View license"),
-            "https://creativecommons.org/licenses/by-nc-sa/4.0/",
-        );
     }
     /// The interface size: a line of stops, and above three of them how much fits a page then.
     fn zoom_level(&mut self, ui: &mut Ui) {

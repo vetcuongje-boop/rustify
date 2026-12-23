@@ -29,7 +29,7 @@ pub fn tune_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn tune_allocator() {}
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
 pub fn pick_folder() -> Option<String> {
     use std::process::Command;
     for (bin, args) in [
@@ -47,6 +47,30 @@ pub fn pick_folder() -> Option<String> {
             return Some(path);
         }
     }
+    None
+}
+
+/// The songs in here can be loaded again, so they do not belong into the iCloud backup of a phone.
+#[cfg(target_os = "ios")]
+pub fn keep_out_of_backups(dir: &std::path::Path) {
+    use objc2_foundation::{NSNumber, NSString, NSURLIsExcludedFromBackupKey, NSURL};
+    let _ = std::fs::create_dir_all(dir);
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+    let yes = NSNumber::numberWithBool(true);
+    // SAFETY: this key takes a boolean number.
+    let _ = unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) };
+}
+
+/// The folder that the Files app and Finder show for Rustify. An app sees no other files.
+#[cfg(target_os = "ios")]
+pub fn pick_folder() -> Option<String> {
+    let folder = std::path::Path::new(&std::env::var_os("HOME")?).join("Documents");
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "ios")]
+pub fn pick_image() -> Option<String> {
     None
 }
 
@@ -156,7 +180,7 @@ pub fn pick_image() -> Option<String> {
     .flatten()
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
 pub fn pick_image() -> Option<String> {
     use std::process::Command;
     for (bin, args) in [

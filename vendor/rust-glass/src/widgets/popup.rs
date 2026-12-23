@@ -59,8 +59,8 @@ pub fn popup_at(ctx: &mut Context, id: Id, anchor: Rect, at: Option<Vec2>, width
     let dt = ctx.dt;
     let size = if s.size == Vec2::ZERO { vec2(width, 60.0) } else { s.size };
     let full = match at {
-        Some(at) => Rect::from_min_size(at, size).clamp_inside(ctx.screen.shrink(8.0)),
-        None => place(anchor, size, ctx.screen),
+        Some(at) => Rect::from_min_size(at, size).clamp_inside(ctx.safe.shrink(8.0)),
+        None => place(anchor, size, ctx.safe),
     };
     let target = if open { full } else { anchor };
     let (pt, st) = if open {
@@ -198,7 +198,7 @@ pub fn tooltip(ctx: &mut Context, id: Id, anchor: Rect, text: &str) {
     if c.y - size.y * 0.5 < 6.0 {
         c.y = anchor.max.y + 8.0 + size.y * 0.5;
     }
-    let r = Rect::from_center_size(c, size).clamp_inside(ctx.screen.shrink(6.0));
+    let r = Rect::from_center_size(c, size).clamp_inside(ctx.safe.shrink(6.0));
     let e = smoothstep(0.0, 1.0, t);
     let r = r.scale_from_center(0.9 + 0.1 * e, 0.9 + 0.1 * e);
     let layer = ctx.layer(Id::new("tooltip"), Order::Tooltip);

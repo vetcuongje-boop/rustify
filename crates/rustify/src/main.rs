@@ -30,6 +30,7 @@ mod menus;
 mod native;
 mod offline;
 mod pages;
+mod phone;
 mod playback;
 mod proxy;
 mod session;
@@ -103,8 +104,11 @@ struct Rustify {
     stored_skin: Option<Skin>,
     mini: mini::MiniWindow,
 }
+/// Phones and tablets: one window that fills the screen, no tray, no pointer, and no files but
+/// those of the app.
+const MOBILE: bool = cfg!(target_os = "ios");
 /// The smallest window the layout is made for, in points.
-const MIN_SIZE: (f32, f32) = (760., 540.);
+const MIN_SIZE: (f32, f32) = if MOBILE { (320., 480.) } else { (760., 540.) };
 /// The interface at 100 %, compared to the points its layout is counted in.
 const USUAL: f32 = 1.07;
 /// How much larger that is on a monitor with `points` along its short side. Monitors grow with
@@ -294,7 +298,7 @@ impl Rustify {
         if t < 1. {
             ctx.request_repaint();
         }
-        welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
+        welcome_panel("sign", ctx.safe, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
             let primary = sub(a, 142., 306., w - 142., 58.);
@@ -510,6 +514,11 @@ impl App for Rustify {
     fn closed(&mut self) {
         if let Some(d) = &self.desk {
             d.connect.close()
+        }
+    }
+    fn left(&mut self) {
+        if let Some(d) = self.desk.as_mut() {
+            d.save()
         }
     }
 
@@ -780,6 +789,8 @@ fn larger_monitors_get_a_larger_interface() {
 
 fn main() {
     native::tune_allocator();
+    #[cfg(target_os = "ios")]
+    native::keep_out_of_backups(&user_data::data_dir());
     let _ = i18n::init_for_launch();
     if let Err(error) = run_app() {
         report_startup_error(&error);

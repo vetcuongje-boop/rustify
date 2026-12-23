@@ -122,6 +122,25 @@ fn system() -> System {
     }
 }
 
+#[cfg(target_os = "ios")]
+fn system() -> System {
+    let info = objc2_foundation::NSProcessInfo::processInfo();
+    let mut model = [0u8; 64];
+    let mut len = model.len();
+    // SAFETY: `len` is the size of the buffer, and the call puts the size of the value there.
+    let read = unsafe { libc::sysctlbyname(c"hw.machine".as_ptr(), model.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
+    let model = std::ffi::CStr::from_bytes_until_nul(&model).ok().and_then(|m| m.to_str().ok()).filter(|_| read);
+    System {
+        os: Some(format!("iOS {}", info.operatingSystemVersionString())),
+        cpu: model.map(str::to_owned),
+        ram: Some(info.physicalMemory()),
+        // An app is not told about anything but itself.
+        ram_available: None,
+        ram_used: None,
+        processes: None,
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn system() -> System {
     use std::{ffi::CStr, ptr::null_mut};

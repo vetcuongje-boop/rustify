@@ -1,8 +1,8 @@
-//! Platform transport controls: Windows SMTC, Linux MPRIS2 D-Bus and macOS
-//! Now Playing / remote commands.
+//! Platform transport controls: Windows SMTC, Linux MPRIS2 D-Bus and the Now
+//! Playing / remote commands of macOS and iOS.
 #[cfg(windows)]
 use super::*;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 use super::*;
 
 #[cfg(windows)]
@@ -657,8 +657,8 @@ mod linux {
 #[cfg(target_os = "linux")]
 pub use linux::Media;
 
-#[cfg(target_os = "macos")]
-mod macos {
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -888,15 +888,15 @@ mod macos {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub use macos::Media;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple::Media;
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 pub struct Media {
     pub direction: Arc<std::sync::atomic::AtomicI8>,
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 impl Media {
     pub fn start(_w: &Window, _player: &Player) -> Option<Self> {
         None

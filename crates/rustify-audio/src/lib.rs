@@ -8,6 +8,8 @@ pub mod ogg;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
+#[cfg(target_os = "ios")]
+pub mod session;
 mod spectrum;
 pub use spectrum::Spectrum;
 

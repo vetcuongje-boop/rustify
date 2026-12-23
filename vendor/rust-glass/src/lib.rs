@@ -47,10 +47,13 @@ mod raster;
 pub mod headless;
 pub mod icon;
 pub mod input;
+#[cfg(target_os = "ios")]
+mod ios;
 pub mod material;
 pub mod paint;
 pub mod text;
 pub mod theme;
+mod touch;
 pub mod ui;
 pub mod widgets;
 

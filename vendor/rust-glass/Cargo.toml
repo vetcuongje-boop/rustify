@@ -20,9 +20,15 @@ cosmic-text = "0.19"
 zeno = "0.3.3"
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1"
-arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 unicode-segmentation = "1"
 log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-clipboard = "0.7.2"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"

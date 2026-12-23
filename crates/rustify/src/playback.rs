@@ -786,7 +786,7 @@ impl Desk {
                 close = true
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
-            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
+            if !self.v.phone && !MOBILE && ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
                 self.full_screen();
                 close = true
             }

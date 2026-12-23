@@ -246,6 +246,8 @@ impl Desk {
         }
         downloads.cleanup_orphans(&cache);
         let player = Player::spawn_with(s.clone(), cache);
+        #[cfg(target_os = "ios")]
+        player.follow_interruptions();
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
@@ -320,7 +322,7 @@ impl Desk {
         if !cfg!(test) {
             d.jobs.dj_access();
         }
-        if d.extra.discord && !cfg!(test) {
+        if d.extra.discord && !MOBILE && !cfg!(test) {
             d.presence = discord::spawn()
         }
         for r in [
@@ -350,7 +352,10 @@ impl Desk {
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
-        d.updater.check(false);
+        // What is installed there comes from a signed package, not from the app itself.
+        if !MOBILE {
+            d.updater.check(false)
+        }
         d
     }
     pub fn history_items(&self) -> Vec<RecentItem> {
@@ -498,6 +503,8 @@ impl Desk {
         // same account, just like closing and reopening the app.
         self.save();
         self.connect.close();
+        #[cfg(target_os = "ios")]
+        Player::ignore_interruptions();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
         if let Some(download) = self.download.take() {
@@ -557,7 +564,7 @@ impl Desk {
     }
     /// Closes the lyrics where they lie over the page.
     fn uncover(&mut self) {
-        if css::spotify() && self.v.pane == Pane::Lyrics {
+        if css::spotify() && self.v.pane == Pane::Lyrics || self.v.phone {
             self.v.pane = Pane::None
         }
     }
@@ -2043,7 +2050,7 @@ impl Desk {
         if let Some(m) = &mut self.media {
             self.v.media_error = m.sync(&self.audio).is_err()
         }
-        if self.v.fullscreen != w.fullscreen().is_some() {
+        if !MOBILE && self.v.fullscreen != w.fullscreen().is_some() {
             chrome::native_frame(w, !self.v.fullscreen);
             w.set_fullscreen(self.v.fullscreen.then_some(Fullscreen::Borderless(None)))
         }

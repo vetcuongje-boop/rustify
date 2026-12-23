@@ -21,18 +21,18 @@ const BLACK: Color = Color::hex(0);
 pub fn head_cover(w: f32) -> f32 {
     if w < 560. { 128. } else if w < 860. { 180. } else { 232. }
 }
-fn slab(id: &str, a: Rect) -> Panel {
+pub fn slab(id: &str, a: Rect) -> Panel {
     let plain = Material { tint: Some(PANEL), shadow: 0., ..Material::REGULAR };
     Panel::new(id, a).padding(0.).corner(8.).material(plain)
 }
 
 impl Desk {
     pub fn spotify_layout(&mut self, ctx: &mut Context) {
-        let (t, s) = (self.look, ctx.screen);
+        let (t, s, all) = (self.look, ctx.safe, ctx.screen);
         let gap = t.gap;
         self.v.library_typing = false;
         // Only Windows draws its title strip inside the window.
-        let strip = if cfg!(windows) && !self.v.fullscreen { 34. } else { 0. };
+        let strip = s.top() + if cfg!(windows) && !self.v.fullscreen { 34. } else { 0. };
         let song = self.audio.now_playing.clone();
         let mix_editor = self.mixer.editor.is_some();
         let (mix_t, mix_full) = if mix_editor { self.mix_panel_motion(ctx) } else { (0., 0.) };
@@ -78,7 +78,7 @@ impl Desk {
             side.left()
         };
         let main = Rect { min: vec2(shelf.right() + gap, top), max: vec2(right - gap, bottom) };
-        self.v.floating = [Rect { min: vec2(0., bottom), max: s.max }, if covers && pane_mode && !mix_editor { side } else { Rect::default() }];
+        self.v.floating = [Rect { min: vec2(0., bottom), max: all.max }, if covers && pane_mode && !mix_editor { side } else { Rect::default() }];
 
         if expand < 0.999 {
             self.top_bar(ctx, rect(0., strip, s.width(), TOP), 1. - expand);
@@ -100,7 +100,7 @@ impl Desk {
                 None => self.content(ctx, main.shrink2(vec2(SIDE, 0.)), (1. - expand * 2.).max(0.), (SIDE, 32.), (0., 0.), 1., 0.),
             }
             // After the page, whose scroll position it follows. It lies in the background all the same.
-            self.page_panel(ctx, main, 1. - expand);
+            self.page_panel(ctx, main, 8., 0., 1. - expand);
             self.v.page_targets = self.v.right_targets.len();
         } else {
             self.v.page_targets = 0;
@@ -124,7 +124,7 @@ impl Desk {
             });
         }
         if expand < 0.999 {
-            let bar = self.v.floating[0];
+            let bar = Rect { min: vec2(0., bottom), max: s.max };
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
                 self.spotify_bar(ui, bar)
@@ -132,7 +132,7 @@ impl Desk {
         }
         if expand > 0.001 {
             let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
-            ctx.background().gradient(s, 0., color.lerp(BLACK, 0.35).fade(expand), color.lerp(BLACK, 0.82).fade(expand), vec2(0., 1.));
+            ctx.background().gradient(all, 0., color.lerp(BLACK, 0.35).fade(expand), color.lerp(BLACK, 0.82).fade(expand), vec2(0., 1.));
             let right = if pane_mode { side.left() } else { s.right() };
             self.stage(ctx, Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) }, expand)
         }
@@ -149,8 +149,9 @@ impl Desk {
         let (hue, sat, value) = Color::hex(hex).to_hsv();
         Color::from_hsv(hue, sat, value.clamp(0.25, 0.62))
     }
-    /// The panel under the page, tinted by the page down to where its songs begin.
-    fn page_panel(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
+    /// The panel under the page, tinted by the page down to where its songs begin. The page starts
+    /// `above` lower than the panel.
+    pub fn page_panel(&mut self, ctx: &mut Context, a: Rect, corner: f32, above: f32, shown: f32) {
         let page = self.pages.get(&self.route).cloned();
         let art = match page.as_deref() {
             Some(Page::List(p)) => Some(&p.art),
@@ -164,8 +165,8 @@ impl Desk {
         };
         let home = matches!(self.route, Route::Home(_));
         let (tint, head) = match (art, page.as_deref()) {
-            (Some(_), Some(p)) if p.playback().is_some_and(|p| p.1 == LIKED) => (Color::hex(0x5038a0), SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
-            (Some(art), Some(p)) => (self.cover_color(Some((art, p.color()))), SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
+            (Some(_), Some(p)) if p.playback().is_some_and(|p| p.1 == LIKED) => (Color::hex(0x5038a0), above + SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
+            (Some(art), Some(p)) => (self.cover_color(Some((art, p.color()))), above + SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
             _ if home => (self.cover_color(self.audio.now_playing.as_ref().map(|t| (&t.art, t.color))).lerp(PANEL, 0.45), 0.),
             _ => (PANEL, 0.),
         };
@@ -174,8 +175,8 @@ impl Desk {
         let scrolled = self.v.page_scroll;
         // In the background, which is below the page whichever of the two was drawn first.
         let mut p = ctx.background();
-        p.fill(a, 8., PANEL.fade(shown));
-        let inside = p.add_mask(a, 8., false, Feather::default());
+        p.fill(a, corner, PANEL.fade(shown));
+        let inside = p.add_mask(a, corner, false, Feather::default());
         p.with_mask(inside, |p| {
             let mut shade = |y: f32, h: f32, from: Color, to: Color| {
                 let b = sub(a, 0., y - scrolled, a.width(), h);

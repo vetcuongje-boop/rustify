@@ -1,7 +1,7 @@
 //! Local user data that lives outside Spotify's own directories:
 //! an offline/UI cache of Liked Songs and UI/player preferences under
 //! `%LOCALAPPDATA%\rustify` on Windows, `~/Library/Application Support/rustify`
-//! on macOS and `~/.local/share/rustify` on Linux.
+//! on macOS and iOS and `~/.local/share/rustify` on Linux.
 //! The authoritative server-side Liked Songs
 //! collection is fetched through `catalog::load_liked_songs_for` and
 //! modified through `actions`.
@@ -19,7 +19,7 @@ pub fn data_dir() -> PathBuf {
         let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
         PathBuf::from(local).join("rustify")
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         if let Ok(home) = std::env::var("HOME") {
             if !home.is_empty() {
@@ -31,7 +31,7 @@ pub fn data_dir() -> PathBuf {
         }
         PathBuf::from(".rustify")
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     {
         if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
             if !xdg.is_empty() {
@@ -152,7 +152,38 @@ pub fn load_preferences_from(path: &Path) -> Preferences {
 }
 
 pub fn load_preferences() -> Preferences {
-    load_preferences_from(&preferences_path())
+    #[allow(unused_mut)]
+    let mut prefs = load_preferences_from(&preferences_path());
+    #[cfg(target_os = "ios")]
+    for folder in &mut prefs.local_folders {
+        *folder = moved(folder)
+    }
+    prefs
+}
+
+/// iOS moves the folder of an app whenever it is installed or updated, so an old path into it
+/// leads nowhere. This is where the same file is now.
+#[cfg(any(target_os = "ios", test))]
+pub fn moved(path: &str) -> String {
+    moved_to(path, &std::env::var("HOME").unwrap_or_default())
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn moved_to(path: &str, home: &str) -> String {
+    const DATA: &str = "/Containers/Data/Application/";
+    let inside = path.split_once(DATA).and_then(|(_, rest)| rest.split_once('/'));
+    match inside {
+        Some((_, rest)) if !home.is_empty() => format!("{home}/{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+#[test]
+fn files_of_the_app_are_found_after_an_update() {
+    let home = "/var/mobile/Containers/Data/Application/NEW";
+    assert_eq!(moved_to("/var/mobile/Containers/Data/Application/OLD/Documents/a/b.mp3", home), format!("{home}/Documents/a/b.mp3"));
+    assert_eq!(moved_to("/music/b.mp3", home), "/music/b.mp3");
+    assert_eq!(moved("/music/b.mp3"), "/music/b.mp3");
 }
 
 pub fn save_preferences_to(path: &Path, prefs: &Preferences) -> Result<(), SpotifyError> {

@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 mod dpapi;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod keychain;
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
@@ -72,7 +72,7 @@ pub fn session_path() -> PathBuf {
 }
 
 pub fn load_stored_session() -> Option<StoredSession> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "ios"))]
     let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     read_session(&session_path())
 }
@@ -94,9 +94,9 @@ pub(crate) fn read_private<T: DeserializeOwned>(path: &Path) -> Result<(T, bool)
     let bytes = fs::read(path)?;
     #[cfg(windows)]
     return dpapi::decode(bytes);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     return keychain::decode(bytes);
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     Ok((serde_json::from_slice(&bytes)?, false))
 }
 
@@ -114,9 +114,13 @@ pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), S
     }
     #[cfg(windows)]
     let data = dpapi::encode(value)?;
-    #[cfg(target_os = "macos")]
-    let data = keychain::encode(value)?;
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let data = match keychain::encode(value) {
+        // An app that was signed without a team has no keychain. Its files are still private.
+        Err(_) if cfg!(target_os = "ios") => serde_json::to_vec_pretty(value)?,
+        data => data?,
+    };
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     let data = serde_json::to_vec_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]

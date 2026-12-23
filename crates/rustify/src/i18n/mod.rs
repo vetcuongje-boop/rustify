@@ -101,7 +101,12 @@ impl Language {
                         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
                         .unwrap_or_default()
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "ios")]
+                {
+                    let all = objc2_foundation::NSLocale::preferredLanguages();
+                    all.firstObject().map(|l| l.to_string()).unwrap_or_default()
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                 String::new()
             } else {
                 env

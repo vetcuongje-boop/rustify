@@ -77,7 +77,13 @@ pub fn load_registry_from(path: &Path) -> Vec<LocalFile> {
 }
 
 pub fn load_registry() -> Vec<LocalFile> {
-    load_registry_from(&registry_path())
+    #[allow(unused_mut)]
+    let mut files = load_registry_from(&registry_path());
+    #[cfg(target_os = "ios")]
+    for f in &mut files {
+        f.path = crate::user_data::moved(&f.path.to_string_lossy()).into();
+    }
+    files
 }
 
 pub fn save_registry_to(path: &Path, files: &[LocalFile]) -> Result<(), SpotifyError> {

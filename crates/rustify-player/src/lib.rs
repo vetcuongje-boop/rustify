@@ -331,6 +331,46 @@ impl Player {
         }
     }
 
+    /// Pauses for calls and pulled headphones, and goes on after a call.
+    #[cfg(target_os = "ios")]
+    pub fn follow_interruptions(&self) {
+        use rustify_audio::session::{self, Interruption};
+        let (player, was_playing) = (self.clone(), std::sync::atomic::AtomicBool::new(false));
+        session::prepare();
+        session::watch(Some(Arc::new(move |what| {
+            let state = player.snapshot();
+            let playing = state.is_playing() || state.audio_loading;
+            match what {
+                Interruption::Began => {
+                    was_playing.store(playing, std::sync::atomic::Ordering::Relaxed);
+                    player.send(PlayerCommand::SetPaused(true));
+                    let player = player.clone();
+                    std::thread::spawn(move || {
+                        // A stream that is lost while it plays would be opened again at once.
+                        let start = Instant::now();
+                        while player.snapshot().is_playing() && start.elapsed() < Duration::from_secs(1) {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        session::output_stopped();
+                    });
+                }
+                Interruption::Ended(go_on) => {
+                    if was_playing.swap(false, std::sync::atomic::Ordering::Relaxed) && go_on {
+                        player.send(PlayerCommand::SetPaused(false));
+                    }
+                }
+                Interruption::Unplugged if playing => player.send(PlayerCommand::SetPaused(true)),
+                Interruption::Unplugged => (),
+            }
+        })));
+    }
+
+    /// Lets go of the player that follows interruptions.
+    #[cfg(target_os = "ios")]
+    pub fn ignore_interruptions() {
+        rustify_audio::session::watch(None)
+    }
+
     pub fn toggle_pause(&self) {
         self.send(PlayerCommand::TogglePause);
     }

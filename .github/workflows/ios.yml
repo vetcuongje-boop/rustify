@@ -16,24 +16,46 @@ concurrency:
 
 jobs:
   check:
-    name: Check
-    runs-on: macos-15
+    name: iOS
+    # The arm64 runners are often out of reach. Both have the same Xcode.
+    runs-on: macos-15-intel
     env:
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+          targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
-      - name: Check for iOS
+      - name: Check
         run: |
           set -o pipefail
           cargo check --target aarch64-apple-ios -p rustify --keep-going --message-format=short 2>&1 | tee check.log
       - name: Report errors
         if: failure()
+        run: python3 .github/report.py check.log ios
+
+  shared:
+    name: Shared code
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install dependencies
         run: |
-          python3 - <<'PY'
-          text = "".join(l for l in open("check.log", errors="replace") if "warning" not in l and "Checking" not in l and "Compiling" not in l and "Download" not in l)[-12000:]
-          print("::error title=cargo check::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
-          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libasound2-dev libssl-dev \
+            libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev \
+            libzstd-dev zlib1g-dev
+      - name: Check
+        run: |
+          set -o pipefail
+          cargo check --locked --workspace --all-targets --features rustify/lab --keep-going --message-format=short 2>&1 | tee check.log
+      - name: Test
+        run: |
+          set -o pipefail
+          cargo test --locked -p rust-glass -p rustify-core -p rustify 2>&1 | tee -a check.log
+      - name: Report errors
+        if: failure()
+        run: python3 .github/report.py check.log shared

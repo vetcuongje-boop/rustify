@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+#[cfg(not(target_os = "ios"))]
+use winit::dpi::LogicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
@@ -21,7 +23,7 @@ use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer};
-use crate::input::{Event, Key, Modifiers};
+use crate::input::{Event, Key, Modifiers, TouchPhase};
 
 /// Timings of recent frames, passed to [`App::update`].
 ///
@@ -110,6 +112,9 @@ pub trait App {
     fn woken(&mut self, _ctx: &mut Context) {}
     /// Called last, when the window is gone. Slow goodbyes belong here.
     fn closed(&mut self) {}
+    /// The app left the screen of a phone. It may be ended there without another call, so
+    /// this is the time to save.
+    fn left(&mut self) {}
     /// Called once, before the first frame. Load images here.
     fn setup(&mut self, _ctx: &mut Context) {}
     /// Describes the whole interface for this frame. Runs only when something
@@ -194,6 +199,9 @@ impl Default for Options {
 pub(crate) enum HostEvent {
     Access(accesskit_winit::Event),
     Wake,
+    /// Typed on the keyboard of the screen, or empty when that keyboard changed its size.
+    #[cfg(target_os = "ios")]
+    Input(Vec<Event>),
 }
 
 impl From<accesskit_winit::Event> for HostEvent {
@@ -258,6 +266,41 @@ struct Live {
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+    #[cfg(target_os = "ios")]
+    keys: Option<crate::ios::Keys>,
+}
+
+/// The pixels of a window that can be drawn on. What iOS calls the inner size leaves out the
+/// parts under the camera and the system bars.
+fn drawable(window: &Window) -> PhysicalSize<u32> {
+    if cfg!(target_os = "ios") { window.outer_size() } else { window.inner_size() }
+}
+
+/// What the display keeps for itself at the left, top, right and bottom of a window, in pixels.
+fn insets(window: &Window) -> [f32; 4] {
+    if !cfg!(target_os = "ios") {
+        return [0.0; 4];
+    }
+    let (all, inner) = (window.outer_size(), window.inner_size());
+    let (Ok(from), Ok(at)) = (window.outer_position(), window.inner_position()) else { return [0.0; 4] };
+    let (x, y) = ((at.x - from.x) as f32, (at.y - from.y) as f32);
+    [x, y, all.width as f32 - x - inner.width as f32, all.height as f32 - y - inner.height as f32].map(|v| v.max(0.0))
+}
+
+/// How many of `events` one frame can take. Fields handle the keys of a frame before its text, so
+/// a key that follows text has to wait for the next one.
+fn in_one_frame(events: &[Event]) -> usize {
+    let typed = events.iter().position(|e| matches!(e, Event::Text(_))).unwrap_or(events.len());
+    let key = events[typed..].iter().position(|e| matches!(e, Event::Key(_)));
+    key.map_or(events.len(), |n| typed + n)
+}
+
+#[test]
+fn keys_after_text_wait_for_the_next_frame() {
+    let (text, key) = (|| Event::Text("a".into()), || Event::Key(Key::Backspace));
+    assert_eq!(in_one_frame(&[key(), text(), text()]), 3);
+    assert_eq!(in_one_frame(&[key(), text(), Event::PointerLeft, key(), text()]), 3);
+    assert_eq!(in_one_frame(&[]), 0);
 }
 
 /// What outlives a destroyed window, so that images and glyphs are still there in the next one.
@@ -354,6 +397,8 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    /// In the background of a phone, where drawing is not allowed.
+    away: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -384,6 +429,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        away: false,
     };
     let ran = el.run_app(&mut host).map_err(|e| e.to_string());
     host.app.closed();
@@ -400,10 +446,18 @@ impl<A: App> Host<A> {
         let attrs = Window::default_attributes()
             .with_decorations(self.app.decorations())
             .with_title(&o.title)
-            .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
-            .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
             // Shown after the first frame, so there is no flash.
             .with_visible(false);
+        // The only window of a phone always fills the screen.
+        #[cfg(not(target_os = "ios"))]
+        let attrs = attrs
+            .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
+            .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1));
+        #[cfg(target_os = "ios")]
+        let attrs = {
+            use winit::platform::ios::{StatusBarStyle, WindowAttributesExtIOS};
+            attrs.with_preferred_status_bar_style(StatusBarStyle::LightContent)
+        };
         #[cfg(target_os = "linux")]
         let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, &o.app_id, &o.app_id);
         let attrs = match &o.icon {
@@ -432,6 +486,7 @@ impl<A: App> Host<A> {
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
+        #[cfg(not(target_os = "ios"))]
         fit_on_screen(&window);
         Ok((window, access))
     }
@@ -497,7 +552,7 @@ impl<A: App> Host<A> {
             .copied()
             .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
             .unwrap_or(caps.formats[0]);
-        let size = window.inner_size();
+        let size = drawable(&window);
         let mut config = surface
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .ok_or("the surface is not supported by the adapter")?;
@@ -511,7 +566,26 @@ impl<A: App> Host<A> {
         let raster = cpu.then(crate::raster::Raster::default);
         log::info!("rendering on {}", gpu.describe());
         self.ctx.graphics = format!("{}, {:?}, {:?}, driver {} {}", info.name, info.device_type, info.backend, info.driver, info.driver_info).trim_end().trim_end_matches(", driver").into();
-        Ok(Live { window, gpu, surface, config, renderer, raster, cursor: Cursor::Default, access, ime: None })
+        #[cfg(target_os = "ios")]
+        let keys = {
+            let proxy = self.proxy.clone();
+            crate::ios::Keys::new(&window, move |events| {
+                let _ = proxy.send_event(HostEvent::Input(events));
+            })
+        };
+        Ok(Live {
+            window,
+            gpu,
+            surface,
+            config,
+            renderer,
+            raster,
+            cursor: Cursor::Default,
+            access,
+            ime: None,
+            #[cfg(target_os = "ios")]
+            keys,
+        })
     }
 
     fn hide(&mut self, el: &ActiveEventLoop) {
@@ -550,7 +624,19 @@ impl<A: App> Host<A> {
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, renderer } = p;
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, cursor: Cursor::Default, access, ime: None });
+                self.live = Some(Live {
+                    window,
+                    gpu,
+                    surface,
+                    config,
+                    renderer,
+                    raster: None,
+                    cursor: Cursor::Default,
+                    access,
+                    ime: None,
+                    #[cfg(target_os = "ios")]
+                    keys: None,
+                });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -560,8 +646,11 @@ impl<A: App> Host<A> {
     }
 
     fn frame(&mut self) {
+        if self.away {
+            return;
+        }
         let Some(live) = &mut self.live else { return };
-        let PhysicalSize { width, height } = live.window.inner_size();
+        let PhysicalSize { width, height } = drawable(&live.window);
         if width == 0 || height == 0 {
             return;
         }
@@ -588,7 +677,15 @@ impl<A: App> Host<A> {
         let scale = live.window.scale_factor();
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
         let size = vec2(width as f32, height as f32) / ppp;
-        let mut events = std::mem::take(&mut self.events);
+        let later = self.events.split_off(in_one_frame(&self.events));
+        let mut events = std::mem::replace(&mut self.events, later);
+        self.redraw |= !self.events.is_empty();
+        self.ctx.insets = insets(&live.window).map(|v| v / ppp);
+        #[cfg(target_os = "ios")]
+        {
+            let covered = crate::ios::keyboard_height() * scale as f32 / ppp;
+            self.ctx.insets[3] = self.ctx.insets[3].max(covered);
+        }
         // A new scale moves everything under a pointer that rests.
         let old = self.ctx.pixels_per_point;
         if old != ppp
@@ -601,6 +698,15 @@ impl<A: App> Host<A> {
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
+        }
+        #[cfg(target_os = "ios")]
+        if let Some(keys) = &live.keys {
+            let (typing, tapped) = (self.ctx.ime_area.is_some(), self.ctx.input.released);
+            // The keyboard can be closed by hand while the field keeps its focus.
+            if live.ime.is_some() != typing || typing && tapped {
+                keys.show(typing, live.ime.is_none());
+            }
+            live.ime = self.ctx.ime_area;
         }
         if live.ime != self.ctx.ime_area {
             match self.ctx.ime_area {
@@ -743,6 +849,13 @@ impl<A: App> Host<A> {
                         cb.set_text(s);
                     }
                 }
+                #[cfg(target_os = "ios")]
+                HostCommand::OpenUrl(u) => {
+                    if let Some(l) = &self.live {
+                        crate::ios::open_url(&l.window, &u);
+                    }
+                }
+                #[cfg(not(target_os = "ios"))]
                 HostCommand::OpenUrl(u) => open_url(&u),
                 HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
                     self.hide(el);
@@ -848,6 +961,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.run_commands(el);
                 return;
             }
+            #[cfg(target_os = "ios")]
+            HostEvent::Input(events) => {
+                self.events.extend(events);
+                self.redraw = true;
+                return;
+            }
         };
         match ev.window_event {
             W::InitialTreeRequested => self.ctx.set_accessibility(true),
@@ -900,7 +1019,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             l.access.process_event(&l.window, &ev);
         }
         let ppp = self.live.as_ref().map_or(1.0, |l| {
-            let (size, scale) = (l.window.inner_size(), l.window.scale_factor());
+            let (size, scale) = (drawable(&l.window), l.window.scale_factor());
             pixels_per_point(size, scale, self.app.zoom(), self.options.min_size).into()
         });
         let mut dirty = true;
@@ -939,16 +1058,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 _ => dirty = false,
             },
             WindowEvent::Touch(t) => {
+                use winit::event::TouchPhase as P;
                 let p = t.location.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
-                match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
-                    winit::event::TouchPhase::Moved => {}
-                    _ => {
-                        self.events.push(Event::PointerUp);
-                        self.events.push(Event::PointerLeft);
-                    }
-                }
+                let phase = match t.phase {
+                    P::Started => TouchPhase::Down,
+                    P::Moved => TouchPhase::Move,
+                    P::Ended => TouchPhase::Up,
+                    P::Cancelled => TouchPhase::Cancel,
+                };
+                self.events.push(Event::Touch { id: t.id, phase, at: vec2(p.x, p.y) });
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let d = match delta {
@@ -1004,6 +1122,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
+            WindowEvent::Occluded(away) if cfg!(target_os = "ios") => {
+                self.away = away;
+                if away {
+                    self.app.left();
+                }
+            }
             WindowEvent::Occluded(false) | WindowEvent::ThemeChanged(_) => {}
             _ => dirty = false,
         }
@@ -1024,6 +1148,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         }
         let now = Instant::now();
         let hidden = match &self.live {
+            Some(_) if cfg!(target_os = "ios") => self.away,
             Some(l) => l.window.is_minimized() == Some(true) || l.window.is_visible() == Some(false),
             None => self.parked.is_some(),
         };
@@ -1074,6 +1199,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 }
 
 /// Center the window on its monitor, smaller if it would not fit.
+#[cfg(not(target_os = "ios"))]
 fn fit_on_screen(window: &Window) {
     let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
     let (area, at) = (m.size(), m.position());
@@ -1126,6 +1252,7 @@ fn open_url_windows(u: &str) -> std::io::Result<()> {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
         return;

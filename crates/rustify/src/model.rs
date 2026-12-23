@@ -628,6 +628,8 @@ pub struct View {
     /// The list that played last, and since when which ones did. Spotify learns that later.
     pub library_last: String,
     pub library_played: HashMap<String, String>,
+    /// The window has the layout of a phone.
+    pub phone: bool,
     /// The library shows covers only.
     pub rail: bool,
     /// The window is narrow enough to fold the library by itself, and the listener opened it.
