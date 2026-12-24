@@ -34,3 +34,13 @@ export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="${flags[*]/#/-Clink-arg=}"
 # The strip of this system does not know the format. The linker leaves the names out instead.
 export CARGO_PROFILE_RELEASE_STRIP=none
 cargo build --locked --release --target aarch64-apple-ios -p rustify "$@"
+
+# What has to be on the device: every library, and what is asked of the system library. The list
+# of the latter is that of macOS, so nothing here may be from a Mac only.
+app=target/aarch64-apple-ios/release/Rustify
+{
+    llvm-otool -L "$app"
+    llvm-otool -l "$app" | grep -A5 LC_BUILD_VERSION
+    llvm-nm -u -m "$app" | sed -n 's/.*external \(_[^ ]*\).*(from libSystem.*/\1/p' | sort | fmt -w 180
+} > "$work/uses.txt"
+cat "$work/uses.txt"

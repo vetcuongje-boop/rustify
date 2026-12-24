@@ -44,6 +44,11 @@ jobs:
         run: |
           set -o pipefail
           scripts/ios/build-linux.sh 2>&1 | tee build.log
+      # Temporary.
+      - name: Say what it uses
+        run: |
+          sed -i 's/^error/note/' ~/.cache/rustify-ios/uses.txt
+          python3 .github/report.py ~/.cache/rustify-ios/uses.txt uses
       - name: Package
         run: |
           set -o pipefail
@@ -53,6 +58,13 @@ jobs:
           name: Rustify-ios
           path: dist/ios/*.ipa
           if-no-files-found: error
+      # Temporary.
+      - name: Say what is inside
+        run: |
+          { ls -l dist/ios; unzip -lv dist/ios/*.ipa; } > inside.log
+          unzip -p dist/ios/*.ipa Payload/Rustify.app/Info.plist > i.plist
+          python3 -c "import plistlib; print(plistlib.load(open('i.plist','rb')))" >> inside.log
+          python3 .github/report.py inside.log inside
       - name: Report errors
         if: failure()
         run: |
