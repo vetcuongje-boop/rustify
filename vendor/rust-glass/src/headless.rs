@@ -103,6 +103,7 @@ impl Headless {
             encode_ms: self.info.encode_ms,
             gpu_ms: self.info.gpu.gpu_ms_last,
             interval_ms: (dt * 1000.0) as f32,
+            ..Default::default()
         };
         self.info.last = last;
         self.info.peak = self.peaks.add(self.time, last);
