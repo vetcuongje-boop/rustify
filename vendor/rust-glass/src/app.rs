@@ -679,14 +679,29 @@ impl<A: App> Host<A> {
         if let Some(renderer) = &mut live.renderer { self.ctx.apply_stats(renderer.poll_stats()); }
         let scale = live.window.scale_factor();
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
-        // On iOS a 3x display renders at most 2 pixels per point and the
-        // present pass stretches the scene over the surface: 44% fewer pixels
-        // for every capture, blur and fill, which is what kept glass-heavy
-        // scrolling at a crawl. Layout points are unchanged (the point size
-        // divides by the render scale too); `ppp` stays the surface scale for
-        // physical things like the IME cursor area.
-        let (rw, rh, rppp) = if cfg!(target_os = "ios") && ppp > 2.0 {
-            let s = 2.0 / ppp;
+        // On iOS the panel runs at 3x but the GPU is years older than the
+        // one in current phones: render at most 1.5 pixels per point, less
+        // while the automatic quality has stepped down, because every
+        // capture, blur and fill costs by the pixel. The present pass
+        // stretches the scene over the surface. Layout points are unchanged
+        // (the point size divides by the render scale too); `ppp` stays the
+        // surface scale for physical things like the IME cursor area.
+        let cap = if cfg!(target_os = "ios") {
+            let step = live.renderer.as_ref().map_or(0, |r| match r.frame_stats.quality {
+                Quality::Reduced => 1,
+                Quality::Low => 2,
+                _ => 0,
+            });
+            match step {
+                0 => 1.5,
+                1 => 1.25,
+                _ => 1.0,
+            }
+        } else {
+            f32::MAX
+        };
+        let (rw, rh, rppp) = if ppp > cap {
+            let s = cap / ppp;
             let rw = ((width as f32 * s).round() as u32).max(1);
             let rh = ((height as f32 * s).round() as u32).max(1);
             (rw, rh, ppp * (rw as f32 / width.max(1) as f32))
@@ -810,6 +825,13 @@ impl<A: App> Host<A> {
         }
         let encode_ms = enc.elapsed().as_secs_f32() * 1000.0;
         self.info.encode_ms = smooth(self.info.encode_ms, encode_ms);
+        if interval > 0.0 {
+            if let Some(renderer) = &mut live.renderer {
+                // What the spacing of the frames says about the GPU, for
+                // hosts whose GPU cannot time itself.
+                renderer.note_frame_estimate((interval - ui_ms - encode_ms).max(0.0));
+            }
+        }
 
         let last = FrameTimes { ui_ms, encode_ms, gpu_ms: self.info.gpu.gpu_ms_last, interval_ms: interval };
         self.info.last = last;

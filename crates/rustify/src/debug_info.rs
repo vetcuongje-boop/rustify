@@ -64,7 +64,18 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     } else {
         "unknown".to_string()
     };
-    line("Last frame", format!("UI {}, encode {}, GPU {}, interval {}", ms(frame.last.ui_ms), ms(frame.last.encode_ms), known(frame.last.gpu_ms.map(ms)), interval));
+    line(
+        "Last frame",
+        format!(
+            "UI {}, encode {}, GPU {}, interval {}, {:?}, {} kpx redrawn",
+            ms(frame.last.ui_ms),
+            ms(frame.last.encode_ms),
+            known(frame.last.gpu_ms.map(ms)),
+            interval,
+            frame.gpu.quality,
+            frame.gpu.redrawn_px / 1000
+        ),
+    );
     let backend = if audio.audio_backend.is_empty() { "nothing played yet" } else { audio.audio_backend };
     let device = if extra.output.is_some() { "chosen" } else { "default" };
     line("Audio", format!("{backend}, {device} device, quality {}", extra.audio_quality.label()));

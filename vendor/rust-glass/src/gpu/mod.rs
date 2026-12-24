@@ -101,8 +101,10 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
-        // Only the frame statistics need it. Not worth a risk where nobody has tried it.
-        let wanted = if cfg!(target_os = "ios") { wgpu::Features::empty() } else { wgpu::Features::TIMESTAMP_QUERY };
+        // Only the frame statistics need it. Where the adapter has no such
+        // feature the intersection below leaves it out, and the host feeds
+        // frame-time estimates instead (see `note_frame_estimate`).
+        let wanted = wgpu::Features::TIMESTAMP_QUERY;
         let features = adapter.features() & wanted;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
@@ -816,6 +818,9 @@ pub struct Renderer {
     infos: wgpu::Buffer,
     readbacks: Vec<Readback>,
     timing: Option<Timing>,
+    /// Pixels of the last frame's render target, to tell a large redraw
+    /// from a small one.
+    last_pixels: u64,
     grid: Grid,
     damage: Damage,
     full_redraw: bool,
@@ -1137,6 +1142,7 @@ impl Renderer {
             quality: Quality::Auto,
             auto: AutoQuality::default(),
             frame_stats: FrameStats::default(),
+            last_pixels: 0,
         };
         r.add_image(1, 1, &[255; 4]);
         r
@@ -1641,6 +1647,20 @@ impl Renderer {
         &self.stats_out
     }
 
+    /// Feeds the automatic quality step with a whole-frame time measured
+    /// by the host (the interval between frames minus the CPU work), for
+    /// GPUs that cannot time their own frames. A redraw of a small part
+    /// says little about the rest of the window, so it is ignored, and so
+    /// is every call once real timestamps are available.
+    pub fn note_frame_estimate(&mut self, ms: f32) {
+        if self.timing.is_some() || self.quality != Quality::Auto {
+            return;
+        }
+        if self.frame_stats.redrawn_px * 4 > self.last_pixels.max(1) && self.auto.feed(ms) {
+            self.damage.valid = false;
+        }
+    }
+
     /// Draws every frame in full when `on`, as `RUST_GLASS_FULL_REDRAW=1`
     /// does, so frame timings measure the whole window.
     pub fn set_full_redraw(&mut self, on: bool) {
@@ -1679,6 +1699,7 @@ impl Renderer {
 
     pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
         self.set_quality(data.quality);
+        self.last_pixels = u64::from(w) * u64::from(h);
         self.ensure_targets(w, h);
         let (dev, q) = (self.device.clone(), self.queue.clone());
         let tex = self.targets.as_ref().unwrap().tex;
