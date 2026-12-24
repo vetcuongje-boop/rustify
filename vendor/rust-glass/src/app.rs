@@ -41,6 +41,12 @@ pub struct FrameInfo {
     pub gpu: FrameStats,
     /// Time between frames while animating, in milliseconds.
     pub interval_ms: f32,
+    /// Time spent waiting for the surface to hand over a drawable,
+    /// smoothed. Time the previous frame spent on the GPU can hide here.
+    pub acquire_ms: f32,
+    /// Time spent uploading images and the text atlas before encoding,
+    /// smoothed. This runs outside the UI timing above.
+    pub upload_ms: f32,
     /// The last frame, not smoothed.
     pub last: FrameTimes,
     /// The slowest values of the frames in the last two seconds.
@@ -59,6 +65,10 @@ pub struct FrameTimes {
     pub gpu_ms: Option<f32>,
     /// Time since the frame before, in milliseconds. 0 after an idle gap.
     pub interval_ms: f32,
+    /// Time spent waiting for a drawable from the surface.
+    pub acquire_ms: f32,
+    /// Time spent uploading images and the text atlas.
+    pub upload_ms: f32,
 }
 
 impl FrameTimes {
@@ -71,6 +81,8 @@ impl FrameTimes {
                 (a, b) => a.or(b),
             },
             interval_ms: self.interval_ms.max(o.interval_ms),
+            acquire_ms: self.acquire_ms.max(o.acquire_ms),
+            upload_ms: self.upload_ms.max(o.upload_ms),
         }
     }
 }
@@ -760,6 +772,7 @@ impl<A: App> Host<A> {
         let ui_ms = (ui_done - now).as_secs_f32() * 1000.0;
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
 
+        let up = Instant::now();
         if let Some(renderer) = &mut live.renderer {
             // Uploading is texture creation plus a CPU mip chain per image, on
             // this thread: a scroll that reveals dozens of covers at once used
@@ -787,9 +800,13 @@ impl<A: App> Host<A> {
             renderer.upload_atlas(&mut self.ctx.text);
         } else if let Some(raster)=&mut live.raster {raster.upload(&mut self.ctx); }
 
+        let upload_ms = up.elapsed().as_secs_f32() * 1000.0;
+        self.info.upload_ms = smooth(self.info.upload_ms, upload_ms);
+        let mut acquire_ms = 0.0f32;
         let enc;
         if let Some(renderer) = &mut live.renderer {
             use wgpu::CurrentSurfaceTexture as C;
+            let acq = Instant::now();
             let frame = match live.surface.get_current_texture() {
                 C::Success(t) => t,
                 C::Suboptimal(t) => {
@@ -807,6 +824,8 @@ impl<A: App> Host<A> {
                     return;
                 }
             };
+            acquire_ms = acq.elapsed().as_secs_f32() * 1000.0;
+            self.info.acquire_ms = smooth(self.info.acquire_ms, acquire_ms);
             enc = Instant::now();
             let view = frame.texture.create_view(&Default::default());
             renderer.render(&self.ctx.paint.data, &view, rw, rh);
@@ -833,7 +852,14 @@ impl<A: App> Host<A> {
             }
         }
 
-        let last = FrameTimes { ui_ms, encode_ms, gpu_ms: self.info.gpu.gpu_ms_last, interval_ms: interval };
+        let last = FrameTimes {
+            ui_ms,
+            encode_ms,
+            gpu_ms: self.info.gpu.gpu_ms_last,
+            interval_ms: interval,
+            acquire_ms,
+            upload_ms,
+        };
         self.info.last = last;
         self.info.peak = self.peaks.add(time, last);
         if let Some(t) = &mut self.trace {

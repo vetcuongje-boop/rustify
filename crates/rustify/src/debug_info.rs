@@ -67,15 +67,36 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     line(
         "Last frame",
         format!(
-            "UI {}, encode {}, GPU {}, interval {}, {:?}, {} kpx redrawn",
+            "UI {}, encode {}, GPU {}, interval {}, acquire {}, upload {}, {:?}, {} kpx redrawn, {} kpx captured, {} passes",
             ms(frame.last.ui_ms),
             ms(frame.last.encode_ms),
             known(frame.last.gpu_ms.map(ms)),
             interval,
+            ms(frame.last.acquire_ms),
+            ms(frame.last.upload_ms),
             frame.gpu.quality,
-            frame.gpu.redrawn_px / 1000
+            frame.gpu.redrawn_px / 1000,
+            frame.gpu.captured_px / 1000,
+            frame.gpu.passes
         ),
     );
+    line(
+        "Peak frame (2s)",
+        format!(
+            "UI {}, encode {}, GPU {}, interval {}, acquire {}, upload {}",
+            ms(frame.peak.ui_ms),
+            ms(frame.peak.encode_ms),
+            known(frame.peak.gpu_ms.map(ms)),
+            ms(frame.peak.interval_ms),
+            ms(frame.peak.acquire_ms),
+            ms(frame.peak.upload_ms)
+        ),
+    );
+    let limit = match extra.frame_interval() {
+        Some(d) => format!("{:.0} fps", 1000.0 / d.as_secs_f64()),
+        None => "adaptive".to_string(),
+    };
+    line("Frame limit", limit);
     let backend = if audio.audio_backend.is_empty() { "nothing played yet" } else { audio.audio_backend };
     let device = if extra.output.is_some() { "chosen" } else { "default" };
     line("Audio", format!("{backend}, {device} device, quality {}", extra.audio_quality.label()));
