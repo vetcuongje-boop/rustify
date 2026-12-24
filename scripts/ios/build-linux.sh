@@ -29,7 +29,7 @@ export PATH="$work/bin:$PATH" SDKROOT="$sdk"
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-16.0}"
 export CC_aarch64_apple_ios=clang AR_aarch64_apple_ios=llvm-ar
 export CARGO_TARGET_AARCH64_APPLE_IOS_LINKER=clang
-flags=(-fuse-ld=lld -Wl,-S -Wl,-adhoc_codesign -Wl,-error-limit=0)
+flags=(-fuse-ld=lld -Wl,-S -Wl,-adhoc_codesign -Wl,--error-limit=0)
 export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="${flags[*]/#/-Clink-arg=}"
 # The strip of this system does not know the format. The linker leaves the names out instead.
 export CARGO_PROFILE_RELEASE_STRIP=none
