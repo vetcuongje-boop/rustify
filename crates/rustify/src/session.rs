@@ -306,7 +306,8 @@ impl Desk {
             movie: Default::default(),
             mixer: Default::default(),
             updater: Default::default(),
-            news: updater::News::startup(),
+            // That window needs a wide screen, and a phone gets its versions elsewhere.
+            news: if MOBILE { None } else { updater::News::startup() },
             v: View::default(),
             #[cfg(not(feature = "lab"))]
             look: Look::of(skin),
@@ -2048,6 +2049,8 @@ impl Desk {
             self.media = media::Media::start(w, &self.player)
         }
         if let Some(m) = &mut self.media {
+            #[cfg(target_os = "ios")]
+            m.sync_cover(&self.audio, &self.jobs);
             self.v.media_error = m.sync(&self.audio).is_err()
         }
         if !MOBILE && self.v.fullscreen != w.fullscreen().is_some() {

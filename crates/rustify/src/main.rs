@@ -496,6 +496,8 @@ impl App for Rustify {
             d.local = a.clone();
             d.mix_tick();
             if let Some(media) = &mut d.media {
+                #[cfg(target_os = "ios")]
+                media.sync_cover(&a, &d.jobs);
                 d.v.media_error = media.sync(&a).is_err();
             }
             if d.v.connect_remote.is_empty() {

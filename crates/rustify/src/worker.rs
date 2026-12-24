@@ -171,8 +171,8 @@ impl Jobs {
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
         })
     }
-    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
-    pub fn image(&self, url: String, avatar: bool, full: bool) {
+    /// The file of a cover, whether it is missing for good, and whether it was at hand.
+    async fn cover_file(&self, url: &str) -> (Option<Vec<u8>>, bool, bool) {
         fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
             use std::path::Component;
             let raw = url.strip_prefix("rustify-cover:")?;
@@ -190,6 +190,36 @@ impl Jobs {
             }
             std::fs::read(&path).ok()
         }
+        if let Some(bytes) = local_cover_bytes(url).or_else(|| cover_cache::load(url)) {
+            return (Some(bytes), false, true);
+        }
+        let data = tokio::time::timeout(
+            Duration::from_secs(14),
+            self.api
+                .get_public_bytes(url, &[("User-Agent", "Spotify/1.3.14.3042")]),
+        )
+        .await;
+        let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
+        let data = data.ok().and_then(Result::ok);
+        if let Some(bytes) = &data {
+            cover_cache::store(url, bytes);
+        }
+        #[cfg(feature = "lab")]
+        let data = data.or_else(|| lab::fixture::image(url));
+        (data, gone, false)
+    }
+    /// Puts the file of a cover into `out`, for the lock screen.
+    #[cfg(target_os = "ios")]
+    pub fn cover_for_system(&self, url: String, out: Arc<std::sync::Mutex<Option<(String, Vec<u8>)>>>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            if let Some(bytes) = j.cover_file(&url).await.0 {
+                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some((url, bytes))
+            }
+        });
+    }
+    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
+    pub fn image(&self, url: String, avatar: bool, full: bool) {
         let j = self.clone();
         tokio::spawn(async move {
             // The profile photo has its own slot, even while Home is fetching covers.
@@ -201,26 +231,7 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let (data, gone, cached) = if let Some(bytes) = local_cover_bytes(&url) {
-                (Some(bytes), false, true)
-            } else if let Some(bytes) = cover_cache::load(&url) {
-                (Some(bytes), false, true)
-            } else {
-                let data = tokio::time::timeout(
-                    Duration::from_secs(14),
-                    j.api
-                        .get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
-                )
-                .await;
-                let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
-                let data = data.ok().and_then(Result::ok);
-                if let Some(bytes) = &data {
-                    cover_cache::store(&url, bytes);
-                }
-                #[cfg(feature = "lab")]
-                let data = data.or_else(|| lab::fixture::image(&url));
-                (data, gone, false)
-            };
+            let (data, gone, cached) = j.cover_file(&url).await;
             let img = tokio::task::spawn_blocking(move || {
                 let data = data?;
                 let img = image::load_from_memory(&data).ok()?;

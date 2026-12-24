@@ -1,0 +1,36 @@
+# What the app uses of the libraries of iOS, for scripts/ios/build-linux.sh. The names are those of
+# Apple's documentation, each under the library that it lists them for.
+
+[libobjc.A.dylib]
+_objc_msgSend
+
+[libiconv.2.dylib]
+[libc++.1.dylib]
+[libresolv.9.dylib]
+[libz.1.dylib]
+
+[AVFAudio]
+[AVFoundation]
+[AudioToolbox]
+[AudioUnit]
+[CoreAudio]
+[CoreAudioTypes]
+[CFNetwork]
+[CoreFoundation]
+[CoreGraphics]
+[CoreImage]
+[CoreLocation]
+[CoreMedia]
+[CoreText]
+[CoreVideo]
+[Foundation]
+[IOSurface]
+[MediaPlayer]
+[Metal]
+[QuartzCore]
+[SafariServices]
+[Security]
+[SystemConfiguration]
+[UIKit]
+[UniformTypeIdentifiers]
+[UserNotifications]

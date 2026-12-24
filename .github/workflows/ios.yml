@@ -5,35 +5,45 @@ on:
     branches:
       - main
       - "arena/**"
+  pull_request:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Build with Xcode on a Mac, too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# The runners are scarce, so a build that has one goes on. Of those that wait only the last stays.
 concurrency:
   group: ios-ipa-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: never
+  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
 
 jobs:
   ipa:
     name: IPA
-    runs-on: macos-latest
-    env:
-      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm imagemagick zip
       - name: Build
         run: |
           set -o pipefail
-          cargo build --locked --release --target aarch64-apple-ios -p rustify --keep-going --message-format=short 2>&1 | tee build.log
+          scripts/ios/build-linux.sh 2>&1 | tee build.log
       - name: Package
         run: |
           set -o pipefail
@@ -45,4 +55,37 @@ jobs:
           if-no-files-found: error
       - name: Report errors
         if: failure()
-        run: python3 .github/report.py build.log ios
+        run: |
+          if grep -o "undefined symbol: .*" build.log | sort -u > undefined.log; then
+              python3 .github/report.py undefined.log symbols
+          else
+              python3 .github/report.py build.log ios
+          fi
+
+  # The same with the SDK of Apple. By hand only, because GitHub does not lend a Mac to every account.
+  mac:
+    name: IPA with Xcode
+    if: inputs.mac
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: |
+          set -o pipefail
+          cargo build --locked --release --target aarch64-apple-ios -p rustify 2>&1 | tee build.log
+      - name: Package
+        run: |
+          set -o pipefail
+          BUILD=${{ github.run_number }} scripts/package-ios.sh 2>&1 | tee -a build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-ios-xcode
+          path: dist/ios/*.ipa
+          if-no-files-found: error
+      - name: Report errors
+        if: failure()
+        run: python3 .github/report.py build.log mac

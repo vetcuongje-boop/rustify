@@ -1900,6 +1900,19 @@ async fn phone(skin: Skin, tag: &str) {
         p.0.go(route).await;
         p.look(&format!("{tag}-{name}"));
     }
+    // All the way down the settings, with the equalizer on the way.
+    p.0.go(Route::Settings).await;
+    for n in 1..=12 {
+        let before = p.0.desk().v.page_scroll;
+        let side = vec2(26., screen.bottom() - 200.);
+        p.drag(side, side - vec2(0., 520.)).await;
+        if p.0.desk().v.page_scroll - before < 1. {
+            assert!(n > 1, "the settings do not scroll");
+            break;
+        }
+        p.look(&format!("{tag}-16-settings-{n}"));
+    }
+    p.0.go(Route::item(BAD_OFFLINE)).await;
     // From the left edge a finger goes back, as everywhere on a phone.
     let edge = vec2(4., middle.y);
     p.drag(edge, edge + vec2(160., 0.)).await;
@@ -1940,6 +1953,17 @@ async fn phone(skin: Skin, tag: &str) {
         p.look(&format!("{tag}-{name}"));
     }
     p.0.desk().v.pane = Pane::None;
+    // The transitions of a mixed playlist, and the editor of one.
+    p.0.desk().extra.mixes.remove("spotify:playlist:m_road");
+    p.0.go(list("m_road")).await;
+    p.tap("Mix").await;
+    p.look(&format!("{tag}-40-mix"));
+    let chip = p.0.top("Transition: Auto");
+    p.tap_at(chip).await;
+    assert!(p.0.desk().mixer.editor.is_some());
+    p.look(&format!("{tag}-41-transition"));
+    p.0.tap(Key::Escape);
+    p.0.wait().await;
     // The keyboard covers the lower half. What is typed into stays in view.
     p.0.go(Route::Search(String::new())).await;
     p.0.desk().v.focus_search = true;

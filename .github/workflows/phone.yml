@@ -19,23 +19,6 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  types:
-    name: iOS code
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
-      - name: Check
-        run: |
-          set -o pipefail
-          scripts/check-ios-anywhere.sh --keep-going --message-format=short 2>&1 | tee check.log
-      - name: Report errors
-        if: failure()
-        run: python3 .github/report.py check.log ios
-
   shared:
     name: Shared code
     runs-on: ubuntu-24.04
@@ -90,12 +73,22 @@ jobs:
         with:
           name: phone-pictures
           path: target/ui-lab/shots
-      - name: Send pictures 1
-        if: always()
-        run: python3 .github/pictures.py 0
-      - name: Send pictures 2
-        if: always()
-        run: python3 .github/pictures.py 1
-      - name: Send pictures 3
-        if: always()
-        run: python3 .github/pictures.py 2
+
+  # Temporary: shows the pictures where artifacts cannot be opened.
+  send:
+    name: Send
+    needs: look
+    if: always()
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        sheet: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone-pictures
+          path: shots
+      - run: python3 -m venv v && v/bin/pip -q install pillow==13.0.0
+      - run: v/bin/python .github/pictures.py ${{ matrix.sheet }} 0
+      - run: v/bin/python .github/pictures.py ${{ matrix.sheet }} 1

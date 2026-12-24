@@ -42,7 +42,7 @@ zbus = "5"
 objc2 = "0.6"
 block2 = "0.6"
 libc = "0.2"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSDictionary", "NSLocale", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSLocale", "NSObject", "NSProcessInfo", "NSString", "NSURL", "NSValue"] }
 objc2-media-player = { version = "0.3", features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

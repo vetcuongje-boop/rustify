@@ -1,5 +1,5 @@
-ph-glass-02-search ph-glass-06-artist ph-glass-10-episode ph-glass-14-settings ph-glass-20-menu
-
-ph-spotify-01-home ph-spotify-04-playlist ph-spotify-21-player ph-spotify-22-lyrics ph-spotify-23-queue
-
-ph-door-choice ph-door-start ph-door-code ph-door-proxy ph-glass-22-lyrics
+ph-glass-02-search ph-glass-06-artist ph-glass-10-episode ph-glass-14-settings ph-glass-20-menu ph-glass-22-lyrics ph-glass-23-queue ph-glass-24-controls
+ph-glass-25-devices ph-glass-26-details ph-glass-27-output ph-glass-28-keyboard ph-glass-30-small-home ph-glass-31-small-playlist ph-glass-32-small-settings ph-glass-33-small-player ph-door-small-choice ph-door-small-start
+ph-spotify-01-home ph-spotify-04-playlist ph-spotify-10-episode ph-spotify-20-menu ph-spotify-21-player ph-spotify-22-lyrics ph-spotify-23-queue ph-spotify-28-keyboard
+ph-door-choice ph-door-start ph-door-code ph-door-proxy ph-spotify-14-settings ph-spotify-40-mix ph-spotify-41-transition ph-glass-41-transition
+ph-glass-16-settings-1 ph-glass-16-settings-2 ph-glass-16-settings-3 ph-glass-16-settings-4 ph-glass-16-settings-5 ph-glass-16-settings-6

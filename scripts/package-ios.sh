@@ -1,7 +1,10 @@
 #!/bin/bash
-# Puts the iOS build into an IPA. Run on macOS, after
+# Puts the iOS build into an IPA. Run it after one of
 #
-#   cargo build --locked --release --target aarch64-apple-ios -p rustify
+#   cargo build --locked --release --target aarch64-apple-ios -p rustify     on a Mac with Xcode
+#   scripts/ios/build-linux.sh                                               on Linux
+#
+# On Linux it needs ImageMagick, zip and python3.
 #
 # The IPA has no signature of an Apple account. Whatever installs it (AltStore, SideStore,
 # Sideloadly, Xcode) signs it with yours. BUNDLE_ID changes the name the app is known by.
@@ -24,7 +27,11 @@ install -m 644 "$ROOT/LICENSE" "$APP/LICENSE.txt"
 
 # Names that iOS looks up by itself, with the size in points and the scale.
 icon() {
-    sips -z "$1" "$1" "$ROOT/assets/rustify_ios.png" --out "$APP/$2.png" >/dev/null
+    if [ "$(uname)" = Darwin ]; then
+        sips -z "$1" "$1" "$ROOT/assets/rustify_ios.png" --out "$APP/$2.png" >/dev/null
+    else
+        convert "$ROOT/assets/rustify_ios.png" -resize "$1x$1" -strip -define png:color-type=2 "$APP/$2.png"
+    fi
 }
 icon 120 AppIcon60x60@2x
 icon 180 AppIcon60x60@3x
@@ -32,8 +39,17 @@ icon 76 AppIcon76x76~ipad
 icon 152 AppIcon76x76@2x~ipad
 icon 167 AppIcon83.5x83.5@2x~ipad
 
-SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
-SDK_BUILD="$(xcrun --sdk iphoneos --show-sdk-build-version)"
+# Which SDK it was built with. Without one there is nothing to name.
+SDK=
+if [ "$(uname)" = Darwin ]; then
+    SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+    SDK="<key>DTPlatformVersion</key>
+    <string>${SDK_VERSION}</string>
+    <key>DTSDKName</key>
+    <string>iphoneos${SDK_VERSION}</string>
+    <key>DTSDKBuild</key>
+    <string>$(xcrun --sdk iphoneos --show-sdk-build-version)</string>"
+fi
 cat > "$APP/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -93,12 +109,7 @@ cat > "$APP/Info.plist" <<PLIST
     </dict>
     <key>DTPlatformName</key>
     <string>iphoneos</string>
-    <key>DTPlatformVersion</key>
-    <string>${SDK_VERSION}</string>
-    <key>DTSDKName</key>
-    <string>iphoneos${SDK_VERSION}</string>
-    <key>DTSDKBuild</key>
-    <string>${SDK_BUILD}</string>
+    ${SDK}
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSRequiresIPhoneOS</key>
@@ -148,12 +159,20 @@ cat > "$APP/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-plutil -lint "$APP/Info.plist"
-plutil -convert binary1 "$APP/Info.plist"
+python3 - "$APP/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    info = plistlib.load(f)
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+PY
 printf 'APPL????' > "$APP/PkgInfo"
 
-# An ad-hoc signature only makes the bundle complete. It does not install by itself.
-codesign --force --sign - --timestamp=none "$APP"
+# An ad-hoc signature only makes the bundle complete. It does not install by itself. On Linux
+# the linker has already put one into the program.
+if [ "$(uname)" = Darwin ]; then
+    codesign --force --sign - --timestamp=none "$APP"
+fi
 
 IPA="$OUT/Rustify-${VERSION}-ios-arm64.ipa"
 (cd "$OUT" && zip -qry -9 "$IPA" Payload)

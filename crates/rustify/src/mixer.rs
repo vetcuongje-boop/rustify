@@ -815,9 +815,10 @@ pub(crate) fn mixable(track: &Track) -> bool {
 /// A line with a few choices at its end.
 fn setting(ui: &mut Ui, label: &str, choices: &[&str], on: &mut usize) {
     let a = row(ui, 40.);
-    text(ui, sub(a, 0., 0., 168., 40.), label, 14., Weight::Medium, WHITE);
-    let w = a.width() - 168.;
-    ui.in_rect(label, sub(a, 168., 3., w, 34.), |ui| {
+    let named = 168f32.min(a.width() * 0.44);
+    text(ui, sub(a, 0., 0., named, 40.), label, 14., Weight::Medium, WHITE);
+    let w = a.width() - named;
+    ui.in_rect(label, sub(a, named, 3., w, 34.), |ui| {
         ComboBox::new(on, choices).width(w).max_height(260.).show(ui);
     });
 }

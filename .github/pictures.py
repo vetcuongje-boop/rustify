@@ -1,18 +1,23 @@
-"""Temporary: sends small sheets of the pictures as annotations, for reading them without artifacts."""
-import base64, glob, subprocess, sys, zlib
+"""Temporary: sends a sheet of the pictures as annotations, for reading them without artifacts."""
+import base64, io, sys
+from pathlib import Path
+from PIL import Image
 
-step = int(sys.argv[1])
-shots = open(".github/shots.txt").read().split("\n\n")
-names = [n for n in shots[step].split() if n] if step < len(shots) else []
-files = [f for n in names for f in sorted(glob.glob(f"target/ui-lab/shots/{n}.png"))]
-if files:
-    for quality in (55, 45, 35, 25, 15, 8):
-        subprocess.run(["montage", *files, "-tile", "x1", "-geometry", "+6+0", "-gravity", "north", "-background", "#444", "sheet.png"], check=True)
-        subprocess.run(["convert", "sheet.png", "-quality", str(quality), "-define", "webp:method=6", "sheet.webp"], check=True)
-        data = base64.b64encode(open("sheet.webp", "rb").read()).decode()
-        if len(data) <= 16 * 4000:
-            break
-    parts = [data[i:i + 4000] for i in range(0, len(data), 4000)]
-    for n, part in enumerate(parts[:16]):
-        print(f"::{('notice', 'warning', 'error')[n // 10]} title=pic {step} {n:02} of {len(parts)} q{quality}::{part}")
-print(len(files), "pictures")
+step, half = int(sys.argv[1]), int(sys.argv[2])
+names = open(".github/shots.txt").read().split("\n")[step].split()
+images = [Image.open(f"shots/{n}.png").convert("RGB") for n in names if Path(f"shots/{n}.png").exists()]
+sheet = Image.new("RGB", (sum(i.width + 8 for i in images), max(i.height for i in images)), "#444")
+x = 0
+for i in images:
+    sheet.paste(i, (x, 0))
+    x += i.width + 8
+for quality in (62, 55, 48, 42, 36, 30, 25, 20, 15):
+    out = io.BytesIO()
+    sheet.save(out, "AVIF", quality=quality, speed=4)
+    data = base64.b64encode(out.getvalue()).decode()
+    if len(data) <= 46 * 4000:
+        break
+parts = [data[i:i + 4000] for i in range(0, len(data), 4000)]
+for n, part in enumerate(parts[:46]):
+    if n // 23 == half:
+        print(f"::{('notice', 'warning', 'error')[n % 23 // 10]} title=pic {step} {n:02} of {len(parts)} q{quality}::{part}")
