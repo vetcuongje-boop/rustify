@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: phone-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: never

@@ -56,7 +56,8 @@ jobs:
       - name: Report errors
         if: failure()
         run: |
-          if grep -o "undefined symbol: .*" build.log | sort -u > undefined.log; then
+          { grep -o "undefined symbol: .*" build.log || true; } | sort -u > undefined.log
+          if [ -s undefined.log ]; then
               python3 .github/report.py undefined.log symbols
           else
               python3 .github/report.py build.log ios
