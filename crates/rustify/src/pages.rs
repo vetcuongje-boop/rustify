@@ -769,12 +769,16 @@ impl Desk {
         if play(ui, "play", sub(c, 0., 0., 44., 44.), self.playing(&e.uri), on && self.audio.audio_loading) {
             if on { self.toggle() } else { self.single(&t) }
         }
-        if pill(ui, "queue", sub(c, 58., 4., 134., 36.), tr("Add to queue"), Some(Icon::Queue), false) {
+        // The words give way next to the cover on a phone.
+        let words = w >= 276.;
+        let queue = if words { pill(ui, "queue", sub(c, 58., 4., 134., 36.), tr("Add to queue"), Some(Icon::Queue), false) } else { icon(ui, "queue", sub(c, 54., 2., 40., 40.), Icon::Queue, tr("Add to queue"), false) };
+        if queue {
             self.queue_track_active(&t, false);
             ui.ctx.toast(Some(Icon::Check), tr("Added to queue"))
         }
-        self.heart(ui, "like", sub(c, 198., 4., 36., 36.), &t, 1.);
-        if icon(ui, "more", sub(c, 236., 2., 40., 40.), Icon::Ellipsis, tr("More options"), false) {
+        let x = if words { 198. } else { 96. };
+        self.heart(ui, "like", sub(c, x, 4., 36., 36.), &t, 1.);
+        if icon(ui, "more", sub(c, x + 38., 2., 40., 40.), Icon::Ellipsis, tr("More options"), false) {
             self.popup(ui.ctx, Menu::track(t, None))
         }
         ui.space(20.);

@@ -49,11 +49,16 @@ impl Desk {
             self.content(ctx, page, shown, (8., s.bottom() - end + 16.), (10., 72.), 1., 0.)
         }
         self.v.page_targets = self.v.right_targets.len();
+        // The round button of the DJ lies above panels, so it leaves before one covers its place.
+        let bare = expand < 0.3 && pane < 0.3;
         if expand < 0.999 {
-            self.phone_top(ctx, rect(0., safe.top(), s.width(), TOP), shown);
+            self.phone_top(ctx, rect(0., safe.top(), s.width(), TOP), shown, bare);
             if !typing {
                 self.phone_bars(ctx, bars, 1. - expand)
             }
+        }
+        if !bare {
+            self.dj_button(rect(-99., -99., 32., 32.))
         }
         if expand > 0.001 {
             if flat {
@@ -92,7 +97,7 @@ impl Desk {
             r => *r == Route::library(),
         }
     }
-    fn phone_top(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
+    fn phone_top(&mut self, ctx: &mut Context, a: Rect, shown: f32, bare: bool) {
         region(ctx, "top-bar", a, |ui| {
             ui.opacity = shown;
             ui.enabled = shown > 0.5;
@@ -122,7 +127,9 @@ impl Desk {
                     self.visit(route)
                 }
             }
-            self.dj_button(sub(a, x - 40., 8., 36., 36.))
+            if bare {
+                self.dj_button(sub(a, x - 40., 8., 36., 36.))
+            }
         })
     }
     fn phone_bars(&mut self, ctx: &mut Context, a: Rect, shown: f32) {

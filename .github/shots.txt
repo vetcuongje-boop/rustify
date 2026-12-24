@@ -1,5 +1,5 @@
-ph-glass-01-home ph-glass-04-playlist ph-glass-21-player ph-glass-03-library
+ph-glass-02-search ph-glass-06-artist ph-glass-10-episode ph-glass-14-settings ph-glass-20-menu
 
-ph-spotify-01-home ph-spotify-04-playlist ph-spotify-21-player ph-spotify-14-settings
+ph-spotify-01-home ph-spotify-04-playlist ph-spotify-21-player ph-spotify-22-lyrics ph-spotify-23-queue
 
-ph-door-choice ph-door-start ph-door-code ph-door-proxy
+ph-door-choice ph-door-start ph-door-code ph-door-proxy ph-glass-22-lyrics

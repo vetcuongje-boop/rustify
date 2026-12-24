@@ -207,7 +207,9 @@ impl Desk {
                         let (pressed, h) = if old {
                             (false, 0.)
                         } else {
-                            let (response, h) = hit(ui, i, r, &line.words);
+                            // A pause has no words, and still needs a name.
+                            let name = if line.words.trim().is_empty() { "♪" } else { &line.words };
+                            let (response, h) = hit(ui, i, r, name);
                             (response.clicked(), h)
                         };
                         if pressed && l.sync_type != "UNSYNCED" {
