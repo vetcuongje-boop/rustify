@@ -1035,7 +1035,8 @@ impl Renderer {
             })
         };
         use wgpu::BufferUsages as U;
-        let globals = buffer("globals", std::mem::size_of::<Globals>() as u64, U::UNIFORM | U::COPY_DST);
+        // Padded to 16: uniform structs round up to their largest alignment.
+        let globals = buffer("globals", (std::mem::size_of::<Globals>() as u64).next_multiple_of(16), U::UNIFORM | U::COPY_DST);
         let shapes = Growable::new(&device, "shapes", 2048 * std::mem::size_of::<ShapeInst>() as u64);
         let glasses = Growable::new(&device, "glasses", 128 * std::mem::size_of::<GlassInst>() as u64);
         let gshapes = Growable::new(&device, "gshapes", 256 * std::mem::size_of::<GShapeInst>() as u64);
