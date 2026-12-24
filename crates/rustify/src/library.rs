@@ -31,6 +31,13 @@ const SHORTCUTS: [(&str, &str); 15] = [
     ("Ctrl 0", "Default size"),
 ];
 
+/// A setting row's control slot is 34pt tall, but a combo box button is
+/// `control_height` tall (40 on phones). Give it the full height, centered in
+/// the row, so its glass and label are not clipped by the 34pt slot.
+fn combo_rect(b: Rect) -> Rect {
+    sub(b, 0., -3., b.width(), 40.)
+}
+
 /// A filtered and sorted library, kept until something it is made of changes.
 pub struct Found {
     page: Arc<Page>,
@@ -962,7 +969,7 @@ impl Desk {
     }
     pub fn settings(&mut self, ui: &mut Ui) {
         page_title(ui, tr("Settings"));
-        let b = self.setting(ui, tr("Language"));
+        let b = combo_rect(self.setting(ui, tr("Language")));
         let current = self.extra.language.unwrap_or_else(i18n::current);
         let mut selected = current.index();
         let names: Vec<&str> = Language::ALL.iter().map(|l| l.native_name()).collect();
@@ -1045,7 +1052,7 @@ impl Desk {
             self.v.pane = Pane::AudioOutput;
             self.jobs.outputs()
         }
-        let b = self.setting(ui, tr("Streaming quality"));
+        let b = combo_rect(self.setting(ui, tr("Streaming quality")));
         let mut quality = self.extra.audio_quality.index();
         let labels: Vec<&str> = AudioQuality::ALL.iter().map(|q| tr(q.label())).collect();
         let picked = ui.in_rect("streaming-quality", b, |ui| {
@@ -1560,7 +1567,7 @@ impl Desk {
         use crate::autostart::Mode;
         let modes = [Mode::Off, Mode::Normal, Mode::Minimized];
         let labels = [tr("No"), tr("Yes"), tr("Minimized")];
-        let b = self.setting_with(ui, tr("Launch Rustify on Windows startup"), 158.);
+        let b = combo_rect(self.setting_with(ui, tr("Launch Rustify on Windows startup"), 158.));
         // Refresh external changes without querying the registry every frame.
         let current = match self.startup {
             Some((at, mode)) if at.elapsed() < Duration::from_secs(1) => mode,

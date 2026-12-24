@@ -17,13 +17,13 @@ const HOLD: f64 = 0.5;
 /// How fast content that was flicked slows down, per second. This is the
 /// glide of a phone scroll view: a flick keeps most of its speed for the
 /// first beat instead of dying where the finger lifted.
-const FRICTION: f32 = 1.15;
+const FRICTION: f32 = 0.95;
 /// Slowest and fastest movement after a flick, in points per second.
 const SPEED: (f32, f32) = (12.0, 6000.0);
 /// A release faster than this glides on by itself, in points per second.
 const FLING: f32 = 40.0;
 /// The speed of a flick is measured over this many seconds.
-const MEASURED: f64 = 0.12;
+const MEASURED: f64 = 0.15;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Mode {
@@ -136,7 +136,10 @@ impl Context {
         }
         let t = &mut self.touch;
         if t.mode == Mode::Flung {
-            let dt = (time - t.last).clamp(0.0, 0.05) as f32;
+            // Real frame time, like the springs: clamping this to a 50ms step
+            // made the glide cover half its distance (or less) whenever the
+            // device rendered below 20 fps, so a flick died where it lifted.
+            let dt = (time - t.last).clamp(0.0, 0.25) as f32;
             let slower = (-FRICTION * dt).exp();
             let way = t.speed * (1.0 - slower) / FRICTION;
             t.speed *= slower;

@@ -308,7 +308,7 @@ impl Rustify {
                 // One lost request must not throw away a code that is still valid.
                 Err(e) if login::poll_retryable(&e) => (),
                 Err(_) => {
-                    return Auth::Start(tr("Couldn't verify this code. Check your connection."))
+                    return Auth::Start(tr("Couldn’t verify this code. Check your connection."))
                 }
             }
         }

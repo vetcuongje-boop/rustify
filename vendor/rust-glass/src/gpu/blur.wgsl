@@ -3,6 +3,18 @@
 @group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var s: sampler;
 
+// Same layout as `Globals` in common.wgsl; only `size` is read here.
+struct Globals {
+    size: vec2f,
+    tex_size: vec2f,
+    light: vec2f,
+    time: f32,
+    ppp: f32,
+    quality: f32,
+    pad: vec3f,
+}
+@group(0) @binding(2) var<uniform> G: Globals;
+
 struct VOut {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
@@ -28,11 +40,14 @@ fn fs(in: VOut) -> @location(0) vec4f {
     return c / 8.0;
 }
 
-// Copy to the swapchain with a dither from 10 to 8 bits.
+// Copy to the swapchain with a dither from 10 to 8 bits. The scene may be
+// smaller than the surface (a render-scale cap on dense displays), so sample
+// it stretched over the surface, into the visible rect of the padded texture.
 @fragment
 fn present(in: VOut) -> @location(0) vec4f {
     let p = in.pos.xy;
-    let c = textureLoad(src, vec2i(p), 0).rgb;
+    let uv = in.uv * G.size / vec2f(textureDimensions(src));
+    let c = textureSampleLevel(src, s, uv, 0.0).rgb;
     let n = fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715)))) - 0.5;
     return vec4f(c + n / 255.0, 1.0);
 }

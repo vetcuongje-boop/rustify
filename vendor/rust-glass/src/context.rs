@@ -462,8 +462,13 @@ impl Context {
     pub fn begin_frame(&mut self, size: Vec2, ppp: f32, time: f64, events: &[Event]) {
         let fingers = self.touch_events(events, time);
         let events = fingers.as_deref().unwrap_or(events);
-        // A long idle gap must not turn into one huge animation step.
-        self.dt = ((time - self.time) as f32).clamp(0.0, 1.0 / 24.0);
+        // Springs use the exact damped-oscillator solution, so a long step is
+        // stable; clamping at 1/24s instead made every animation run in slow
+        // motion whenever the real frame rate fell below 24 (a popup that
+        // should open in half a second took seconds on a busy phone). Keep
+        // the wall clock honest down to 4 fps; past that the exact solution
+        // simply settles in one step, which is what an idle gap wants anyway.
+        self.dt = ((time - self.time) as f32).clamp(0.0, 0.25);
         self.time = time;
         self.frame += 1;
         self.pixels_per_point = ppp;

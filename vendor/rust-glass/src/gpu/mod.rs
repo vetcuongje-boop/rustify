@@ -31,9 +31,9 @@ const MAX_PASSES: u64 = 64;
 const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Glass blurred by at least this many pixels has a smooth inside, drawn at
 /// half resolution.
-const HALF_BLUR: f32 = 6.0;
+const HALF_BLUR: f32 = 4.0;
 /// The inside must be at least this large in pixels on both axes.
-const HALF_MIN: f32 = 64.0;
+const HALF_MIN: f32 = 48.0;
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
 
@@ -912,7 +912,8 @@ impl Renderer {
         let atlas_layout = layout("atlas", &[texture(0, fr), texture(1, fr)]);
         let image_layout = layout("image", &[texture(0, fr)]);
         let backdrop_layout = layout("backdrop", &[texture(0, fr)]);
-        let blur_layout = layout("blur", &[texture(0, fr), sampler_entry(1, fr)]);
+        let blur_layout =
+            layout("blur", &[texture(0, fr), sampler_entry(1, fr), uniform(2, fr, false)]);
         let stats_layout = layout(
             "stats",
             &[
@@ -1404,6 +1405,12 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                // The present copy samples the scene scaled to the surface, so
+                // it needs to know the scene's visible size.
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Buffer(self.globals.as_entire_binding()),
+                },
             ],
         })
     }
@@ -2135,13 +2142,25 @@ impl Renderer {
 fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    // Row slices instead of recomputing the flat index sixteen times per
+    // pixel: this runs on the frame thread for every uploaded image.
+    let stride = w as usize * 4;
+    let last_x = (w - 1) as usize;
+    let last_y = (h - 1) as usize;
     for y in 0..nh {
+        let y0 = ((y * 2) as usize).min(last_y);
+        let y1 = (y0 + 1).min(last_y);
+        let (r0, r1) = (&src[y0 * stride..(y0 + 1) * stride], &src[y1 * stride..(y1 + 1) * stride]);
         for x in 0..nw {
-            let (x0, y0) = ((x * 2).min(w - 1), (y * 2).min(h - 1));
-            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+            let x0 = ((x * 2) as usize).min(last_x);
+            let x1 = (x0 + 1).min(last_x);
             for c in 0..4 {
-                let at = |x: u32, y: u32| src[((y * w + x) * 4 + c) as usize] as u32;
-                out.push(((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8);
+                out.push(
+                    ((r0[x0 * 4 + c] as u32 + r0[x1 * 4 + c] as u32 + r1[x0 * 4 + c] as u32
+                        + r1[x1 * 4 + c] as u32
+                        + 2)
+                        / 4) as u8,
+                );
             }
         }
     }

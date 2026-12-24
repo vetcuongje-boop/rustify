@@ -674,5 +674,9 @@
  "If you turn Mix off now, you'll lose your changes.": "Wenn du Mix jetzt ausschaltest, gehen deine Änderungen verloren.",
  "If you go back now, you'll lose your changes.": "Wenn du jetzt zurückgehst, gehen deine Änderungen verloren.",
  "Keep editing": "Weiter bearbeiten",
- "Discard": "Verwerfen"
+ "Discard": "Verwerfen",
+ "Custom frame rate": "Benutzerdefinierte Bildrate",
+ "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Benutzerdefinierte Bildrate: {fps} fps. Über der Anzeige folgt sie der Anzeige.",
+ "Drag the slider for an exact frame rate from 10 to 144 fps.": "Ziehen Sie den Regler für eine genaue Bildrate von 10 bis 144 fps.",
+ "{n} ms": "{n} ms"
 }

@@ -291,7 +291,7 @@ mod tests {
             assert!(!host.ctx.access_nodes().iter().any(|n| n.expanded.is_some()));
             save(&mut host, "canceled");
             if width == 340 && scale == 1 {
-                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish] {
+                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish, i18n::Language::Vietnamese] {
                     i18n::set(lang);
                     app.0.dj.suggestion = 3;
                     app.0.dj.show_prompt(host.ctx.time, tr("Late night synthwave"));

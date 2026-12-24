@@ -334,6 +334,9 @@ fn a_press_does_not_outlive_its_window() {
     assert_eq!(input.modifiers, Modifiers::default());
 }
 
+/// Image pixels one frame may upload before the rest wait for the next frame.
+const UPLOAD_PIXELS_PER_FRAME: u64 = 1_500_000;
+
 /// Shortest time between frames that the GPU surface does not pace.
 const UNPACED_INTERVAL: Duration = Duration::from_micros(16666);
 
@@ -676,25 +679,39 @@ impl<A: App> Host<A> {
         if let Some(renderer) = &mut live.renderer { self.ctx.apply_stats(renderer.poll_stats()); }
         let scale = live.window.scale_factor();
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
-        let size = vec2(width as f32, height as f32) / ppp;
+        // On iOS a 3x display renders at most 2 pixels per point and the
+        // present pass stretches the scene over the surface: 44% fewer pixels
+        // for every capture, blur and fill, which is what kept glass-heavy
+        // scrolling at a crawl. Layout points are unchanged (the point size
+        // divides by the render scale too); `ppp` stays the surface scale for
+        // physical things like the IME cursor area.
+        let (rw, rh, rppp) = if cfg!(target_os = "ios") && ppp > 2.0 {
+            let s = 2.0 / ppp;
+            let rw = ((width as f32 * s).round() as u32).max(1);
+            let rh = ((height as f32 * s).round() as u32).max(1);
+            (rw, rh, ppp * (rw as f32 / width.max(1) as f32))
+        } else {
+            (width, height, ppp)
+        };
+        let size = vec2(rw as f32, rh as f32) / rppp;
         let later = self.events.split_off(in_one_frame(&self.events));
         let mut events = std::mem::replace(&mut self.events, later);
         self.redraw |= !self.events.is_empty();
-        self.ctx.insets = insets(&live.window).map(|v| v / ppp);
+        self.ctx.insets = insets(&live.window).map(|v| v / rppp);
         #[cfg(target_os = "ios")]
         {
-            let covered = crate::ios::keyboard_height() * scale as f32 / ppp;
+            let covered = crate::ios::keyboard_height() * scale as f32 / rppp;
             self.ctx.insets[3] = self.ctx.insets[3].max(covered);
         }
         // A new scale moves everything under a pointer that rests.
         let old = self.ctx.pixels_per_point;
-        if old != ppp
+        if old != rppp
             && let Some(p) = self.ctx.input.pointer
         {
-            events.insert(0, Event::PointerMoved(p * (old / ppp)));
+            events.insert(0, Event::PointerMoved(p * (old / rppp)));
         }
         let time = (now - self.start).as_secs_f64();
-        run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
+        run_ui(&mut self.ctx, &mut self.app, &self.info, size, rppp, time, &events);
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
@@ -729,8 +746,25 @@ impl<A: App> Host<A> {
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
 
         if let Some(renderer) = &mut live.renderer {
+            // Uploading is texture creation plus a CPU mip chain per image, on
+            // this thread: a scroll that reveals dozens of covers at once used
+            // to stall the whole frame on them. Cap the pixels per frame and
+            // let the rest follow over the next frames (order is preserved,
+            // which the sequential image ids rely on).
+            let mut spent: u64 = 0;
+            let mut deferred: Vec<crate::context::ImageUpload> = Vec::new();
             for u in self.ctx.uploads.drain(..) {
-                renderer.upload_image(u);
+                let px = u64::from(u.w) * u64::from(u.h);
+                if spent > 0 && spent + px > UPLOAD_PIXELS_PER_FRAME {
+                    deferred.push(u);
+                } else {
+                    spent += px;
+                    renderer.upload_image(u);
+                }
+            }
+            if !deferred.is_empty() {
+                self.ctx.uploads.extend(deferred);
+                self.ctx.request_repaint();
             }
             for id in self.ctx.removed_images.drain(..) {
                 renderer.remove_image(id);
@@ -760,7 +794,7 @@ impl<A: App> Host<A> {
             };
             enc = Instant::now();
             let view = frame.texture.create_view(&Default::default());
-            renderer.render(&self.ctx.paint.data, &view, width, height);
+            renderer.render(&self.ctx.paint.data, &view, rw, rh);
             self.info.gpu = renderer.frame_stats;
             live.window.pre_present_notify();
             live.gpu.queue.present(frame);

@@ -674,5 +674,9 @@
  "If you turn Mix off now, you'll lose your changes.": "Jeśli wyłączysz miks, utracisz niezapisane zmiany.",
  "If you go back now, you'll lose your changes.": "Jeśli teraz wrócisz, utracisz niezapisane zmiany.",
  "Keep editing": "Edytuj dalej",
- "Discard": "Odrzuć"
+ "Discard": "Odrzuć",
+ "Custom frame rate": "Niestandardowa liczba klatek",
+ "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Niestandardowa liczba klatek: {fps} kl/s. Powyżej odświeżania ekranu podąża za ekranem.",
+ "Drag the slider for an exact frame rate from 10 to 144 fps.": "Przeciągnij suwak, aby ustawić dokładną liczbę klatek od 10 do 144 kl/s.",
+ "{n} ms": "{n} ms"
 }

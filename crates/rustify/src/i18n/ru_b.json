@@ -674,5 +674,9 @@
  "If you turn Mix off now, you'll lose your changes.": "Если выключить микс, несохранённые изменения пропадут.",
  "If you go back now, you'll lose your changes.": "Если выйти сейчас, несохранённые изменения пропадут.",
  "Keep editing": "Продолжить правку",
- "Discard": "Сбросить"
+ "Discard": "Сбросить",
+ "Custom frame rate": "Пользовательская частота кадров",
+ "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Пользовательская частота кадров: {fps} к/с. Выше частоты дисплея он следует за дисплеем.",
+ "Drag the slider for an exact frame rate from 10 to 144 fps.": "Перетащите ползунок, чтобы задать точную частоту от 10 до 144 к/с.",
+ "{n} ms": "{n} ms"
 }
