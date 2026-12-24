@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${VERSION:-$(grep '^version = "' "$ROOT/Cargo.toml" | head -1 | cut -d'"' -f2)}"
 BUILD="${BUILD:-1}"
 BUNDLE_ID="${BUNDLE_ID:-com.rustify.Rustify}"
-MIN_IOS="${IPHONEOS_DEPLOYMENT_TARGET:-16.0}"
+MIN_IOS="${IPHONEOS_DEPLOYMENT_TARGET:-14.0}"
 BIN="${1:-$ROOT/target/aarch64-apple-ios/release/Rustify}"
 OUT="${OUT:-$ROOT/dist/ios}"
 

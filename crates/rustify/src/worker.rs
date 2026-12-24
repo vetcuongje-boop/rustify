@@ -236,6 +236,18 @@ impl Jobs {
                 let data = data?;
                 let img = image::load_from_memory(&data).ok()?;
                 drop(data);
+                // Shown at most 512 points wide: resize first (the fast
+                // thumbnail path, not a full Lanczos pass over the original),
+                // then take the average colour and the blurred backdrop from
+                // the small image. Both are blurred or one pixel anyway, so
+                // this reads the same and skips two passes over the source.
+                // The big player at a scale of 2. Larger originals only cost memory.
+                let most = if full { 1280 } else { COVER_PX };
+                let img = if img.width().max(img.height()) > most {
+                    img.thumbnail(most, most)
+                } else {
+                    img
+                };
                 let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
                 let mut backdrop = img.thumbnail_exact(80, 80).blur(3.2).to_rgba8().into_raw();
                 // Lift dark covers and preserve the original hue under the contrast scrim.
@@ -245,13 +257,6 @@ impl Jobs {
                         *c = (l * 1.12 + (*c as f32 - l) * 1.62).clamp(0., 255.) as u8
                     }
                 }
-                // The big player at a scale of 2. Larger originals only cost memory.
-                let most = if full { 1280 } else { COVER_PX };
-                let img = if img.width().max(img.height()) > most {
-                    img.resize(most, most, image::imageops::FilterType::Lanczos3)
-                } else {
-                    img
-                };
                 Some((
                     img.width(),
                     img.height(),

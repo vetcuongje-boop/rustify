@@ -45,6 +45,27 @@ pub(crate) fn keyboard_height() -> f32 {
     KEYBOARD.get()
 }
 
+/// The major version of the iOS (or iPadOS) the app runs on, read once from
+/// `operatingSystemVersionString` (for example "Version 17.4 (Build ...)").
+/// 0 when it cannot be read. Reading the string instead of the version
+/// struct keeps this free of any symbol newer than the oldest supported
+/// system: everything here is looked up at runtime.
+pub fn os_major() -> u32 {
+    static MAJOR: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *MAJOR.get_or_init(|| unsafe {
+        let Some(process) = AnyClass::get("NSProcessInfo") else { return 0 };
+        let info: Option<Retained<AnyObject>> = msg_send![process, processInfo];
+        let Some(info) = info else { return 0 };
+        let version: Option<Retained<NSString>> = msg_send![&*info, operatingSystemVersionString];
+        let version = version.map(|v| v.to_string()).unwrap_or_default();
+        version
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|part| !part.is_empty())
+            .and_then(|part| part.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
 /// The keys that turn `old` into `new`, for a caret that stands at the end of both.
 fn difference(old: &str, new: &str) -> Vec<Event> {
     let same: usize = old.graphemes(true).zip(new.graphemes(true)).take_while(|(a, b)| a == b).map(|(a, _)| a.len()).sum();

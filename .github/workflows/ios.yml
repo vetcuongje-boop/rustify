@@ -22,7 +22,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+  IPHONEOS_DEPLOYMENT_TARGET: "14.0"
 
 jobs:
   ipa:

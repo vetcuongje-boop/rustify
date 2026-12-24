@@ -19,7 +19,24 @@ const NOWHERE: &str = "http://127.0.0.1:0";
 /// error, and the connection is direct then.
 const MAX_URL: usize = 65_000;
 /// A mistyped address often never answers, and systems give up only after minutes.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Eight seconds is long enough on a bad network to succeed, short enough to
+/// retry on a connection that will never come up.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// The fastest settings that stay polite: a deep idle pool so returning to a
+/// page does not pay a new TLS handshake to every host, keepalives so the
+/// pool is still warm after the phone sleeps, and an adaptive HTTP/2 window
+/// so large covers and audio segments are not throttled by the small default
+/// flow-control window. Applied to every client, whatever the proxy mode.
+fn tuned(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    builder
+        .pool_max_idle_per_host(24)
+        .pool_idle_timeout(Duration::from_secs(120))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_keepalive(Duration::from_secs(60))
+        .tcp_nodelay(true)
+        .http2_adaptive_window(true)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -101,7 +118,7 @@ impl ProxySettings {
 
     /// Starts an HTTP client with these settings instead of the current ones.
     pub fn client_builder(&self) -> reqwest::ClientBuilder {
-        let builder = reqwest::Client::builder();
+        let builder = tuned(reqwest::Client::builder());
         match self.mode {
             ProxyMode::Auto => return builder,
             ProxyMode::Off => return builder.no_proxy(),
@@ -109,7 +126,7 @@ impl ProxySettings {
         }
         let proxy = self.url().and_then(|url| reqwest::Proxy::all(url).ok());
         let proxy = proxy.unwrap_or_else(|| reqwest::Proxy::all(NOWHERE).expect("a valid address"));
-        let builder = builder.proxy(proxy).connect_timeout(CONNECT_TIMEOUT);
+        let builder = builder.proxy(proxy);
         if self.mode == ProxyMode::Socks4 {
             builder.dns_resolver(Arc::new(Ipv4Only))
         } else {

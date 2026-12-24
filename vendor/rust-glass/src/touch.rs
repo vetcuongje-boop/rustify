@@ -14,12 +14,16 @@ use crate::input::{Event, TouchPhase};
 const SLOP: f32 = 9.0;
 /// Seconds until a finger that rests opens the menu of what is below it.
 const HOLD: f64 = 0.5;
-/// How fast content that was flicked slows down, per second.
-const FRICTION: f32 = 2.1;
+/// How fast content that was flicked slows down, per second. This is the
+/// glide of a phone scroll view: a flick keeps most of its speed for the
+/// first beat instead of dying where the finger lifted.
+const FRICTION: f32 = 1.15;
 /// Slowest and fastest movement after a flick, in points per second.
-const SPEED: (f32, f32) = (24.0, 6000.0);
+const SPEED: (f32, f32) = (12.0, 6000.0);
+/// A release faster than this glides on by itself, in points per second.
+const FLING: f32 = 40.0;
 /// The speed of a flick is measured over this many seconds.
-const MEASURED: f64 = 0.09;
+const MEASURED: f64 = 0.12;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Mode {
@@ -196,6 +200,12 @@ impl Context {
                             }
                             self.touch.mode = Mode::Scrolls;
                             self.touch.scrolls = Some((axis, id));
+                            // The step that crossed the slop counts towards
+                            // the flick too, or a quick swipe that lifts at
+                            // once measures almost no speed and stops dead.
+                            let step = if axis == 0 { by.x } else { by.y };
+                            self.touch.moves.push_back((time, step));
+                            out.push(Event::Scroll(along(axis, step)));
                         } else if pressed {
                             self.touch.mode = Mode::Drags;
                             out.push(Event::PointerMoved(at));
@@ -227,7 +237,7 @@ impl Context {
                     Mode::Scrolls => {
                         self.touch.speed = self.touch.measured(time);
                         self.touch.last = time;
-                        if self.touch.speed.abs() > SPEED.0 * 3.0 && !self.theme.reduce_motion {
+                        if self.touch.speed.abs() > FLING && !self.theme.reduce_motion {
                             self.touch.mode = Mode::Flung;
                         }
                     }
@@ -324,7 +334,7 @@ mod tests {
             s.touch(TouchPhase::Move, 50.0, 80.0 - 12.0 * i as f32);
         }
         let held = s.scrolled.y;
-        assert!((-60.5..=-59.5).contains(&held), "all but the first step, {held}");
+        assert!(held < -60.0, "the finger carries the list from the first step on, {held}");
         s.touch(TouchPhase::Up, 50.0, 8.0);
         s.frames(20);
         assert!(s.scrolled.y < held - 60.0, "goes on by itself, {}", s.scrolled.y);

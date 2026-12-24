@@ -9,6 +9,12 @@ finds nothing and cosmic-text would otherwise panic with
 They are only loaded when the system font set is empty, so desktop and mobile
 keep using their native interface font.
 
+Both are subset with fontTools (`pyftsubset --no-hinting --layout-features='*'`)
+to Latin, Latin Extended-A and Additional (Vietnamese), Cyrillic, Armenian,
+Hebrew, Arabic, Devanagari, punctuation, arrows, geometric shapes and
+dingbats — about 540 KB together instead of 1.1 MB. Glyphs outside those
+ranges were already missing from the fallback on such systems.
+
 | File                 | Family name        | Source / license                                   |
 | -------------------- | ------------------ | ------------------------------------------------- |
 | `DejaVuSans.ttf`     | `DejaVu Sans`      | DejaVu Sans, based on Bitstream Vera (Bitstream), |

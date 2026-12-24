@@ -58,7 +58,10 @@ impl Look {
     pub fn of(skin: Skin) -> Self {
         match skin {
             Skin::Glass => Self::default(),
-            Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
+            // Turning the glass version off turns it off: no blur radius is
+            // carried over, so nothing downstream can quietly keep paying
+            // for backdrop capture and blur passes.
+            Skin::Spotify => Self { blur: 0., tint: 0., radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
@@ -66,6 +69,34 @@ impl Look {
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
         ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
+        ctx.theme.reduce_transparency = css::spotify();
+        // iOS 26 and later draw their own liquid glass with a deeper curved
+        // edge, colour separation at the rim and a longer wobble. The same
+        // passes can bend further there: absolute values from the presets,
+        // so applying this every frame cannot compound them. Below iOS 26
+        // the presets stay as they are.
+        #[cfg(target_os = "ios")]
+        if !css::spotify() && rust_glass::os_major() >= 26 {
+            let (thick, regular) = (Material::THICK, Material::REGULAR);
+            ctx.theme.thick = Material {
+                refraction: thick.refraction * 1.35,
+                depth: thick.depth * 1.25,
+                dispersion: 0.22,
+                liquidity: 0.75,
+                rim: thick.rim * 1.15,
+                ..thick
+            };
+            ctx.theme.thick.blur = self.blur;
+            ctx.theme.regular = Material {
+                refraction: regular.refraction * 1.35,
+                depth: regular.depth * 1.25,
+                dispersion: 0.22,
+                liquidity: 0.75,
+                rim: regular.rim * 1.15,
+                ..regular
+            };
+            ctx.theme.regular.blur = self.blur * 0.75;
+        }
     }
 }
 pub fn glow(ctx: &mut Context) -> ImageId {

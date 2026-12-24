@@ -5,7 +5,7 @@ The same Rust code as on the desktop, with a layout for phones: tabs at the bott
 > [!WARNING]
 > The app has been compiled for iOS, and its phone layout is tested on Linux. It has not been tried on a device yet.
 
-Needs iOS or iPadOS 16.
+Needs iOS or iPadOS 14 or later. On iOS 26 and later the glass edges bend further, like the system's own; ProMotion displays follow the frame rate picked in Settings → Appearance (10 to 144 fps, above the display rate it follows the display).
 
 ## Installing
 
@@ -40,7 +40,7 @@ On a Mac with Xcode:
 
 ```sh
 rustup target add aarch64-apple-ios
-IPHONEOS_DEPLOYMENT_TARGET=16.0 cargo build --locked --release --target aarch64-apple-ios -p rustify
+IPHONEOS_DEPLOYMENT_TARGET=14.0 cargo build --locked --release --target aarch64-apple-ios -p rustify
 scripts/package-ios.sh
 ```
 

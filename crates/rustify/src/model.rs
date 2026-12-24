@@ -267,6 +267,15 @@ impl FpsLimit {
         }
     }
 }
+/// The frame rate a custom limit may ask for. Below 10 the interface steps
+/// too hard to stay usable; above 144 no phone or display follows anyway, so
+/// a higher ask would only spin the event loop against the display refresh.
+pub const FPS_MIN: u16 = 10;
+pub const FPS_MAX: u16 = 144;
+/// Time between frames at `fps` frames per second, clamped to the range above.
+pub fn fps_interval(fps: u16) -> std::time::Duration {
+    std::time::Duration::from_nanos(1_000_000_000 / u64::from(fps.clamp(FPS_MIN, FPS_MAX)))
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ArtworkQuality {
     Low,
@@ -466,6 +475,9 @@ pub struct Extras {
     pub zoom: i8,
     pub eco: bool,
     pub fps_limit: FpsLimit,
+    /// A frame rate picked on the custom slider, 10 to 144. 0 keeps the preset above.
+    #[serde(default)]
+    pub fps_custom: u16,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
     pub output: Option<String>,
@@ -567,6 +579,17 @@ impl Extras {
         self.discord_migrated = true;
         self.discord = true;
         true
+    }
+    /// The frame limit that is in force: energy saver wins, then a custom
+    /// rate from the slider, then the preset. `None` follows the display.
+    pub fn frame_interval(&self) -> Option<std::time::Duration> {
+        if self.eco {
+            Some(std::time::Duration::from_micros(33_333))
+        } else if self.fps_custom > 0 {
+            Some(fps_interval(self.fps_custom))
+        } else {
+            self.fps_limit.interval()
+        }
     }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
@@ -1137,6 +1160,18 @@ mod tests {
             Some(std::time::Duration::from_micros(11_111))
         );
         assert_eq!(FpsLimit::Adaptive.interval(), None);
+        // No custom rate until the slider is touched, and the slider may not
+        // ask for more than a display can give or less than stays usable.
+        assert_eq!(extras.fps_custom, 0);
+        assert_eq!(extras.frame_interval(), None);
+        assert_eq!(fps_interval(120), std::time::Duration::from_nanos(8_333_333));
+        assert_eq!(fps_interval(1), fps_interval(FPS_MIN));
+        assert_eq!(fps_interval(500), fps_interval(FPS_MAX));
+        let mut custom = extras.clone();
+        custom.fps_custom = 144;
+        assert_eq!(custom.frame_interval(), Some(fps_interval(FPS_MAX)));
+        custom.eco = true;
+        assert_eq!(custom.frame_interval(), Some(std::time::Duration::from_micros(33_333)));
     }
     #[test]
     fn history() {

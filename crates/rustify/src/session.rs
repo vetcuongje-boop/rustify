@@ -233,7 +233,7 @@ impl Desk {
             api: ApiClient::from_session(&s),
             user: account.clone(),
             tx,
-            limit: Arc::new(tokio::sync::Semaphore::new(6)),
+            limit: Arc::new(tokio::sync::Semaphore::new(10)),
             tracks: Default::default(),
         };
         let cache = AudioCache::new(

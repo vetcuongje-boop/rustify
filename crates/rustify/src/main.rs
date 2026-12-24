@@ -102,6 +102,8 @@ struct Rustify {
     stored_zoom: i8,
     stored_reduce: bool,
     stored_skin: Option<Skin>,
+    /// The saved frame limit, so it already applies on the sign-in screen.
+    stored_interval: Option<Duration>,
     mini: mini::MiniWindow,
 }
 /// Phones and tablets: one window that fills the screen, no tray, no pointer, and no files but
@@ -140,6 +142,7 @@ impl Rustify {
             stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
             stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
             stored_skin: stored.as_ref().and_then(|e| e.skin),
+            stored_interval: stored.as_ref().and_then(|e| e.frame_interval()),
             mini: mini::MiniWindow::default(),
         }
     }
@@ -511,13 +514,10 @@ impl App for Rustify {
         }
     }
     fn frame_limit(&self) -> Option<Duration> {
-        self.desk.as_ref().and_then(|d| {
-            if d.extra.eco {
-                Some(Duration::from_micros(33333))
-            } else {
-                d.extra.fps_limit.interval()
-            }
-        })
+        match &self.desk {
+            Some(d) => d.extra.frame_interval(),
+            None => self.stored_interval,
+        }
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);

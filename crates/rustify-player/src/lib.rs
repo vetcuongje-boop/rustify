@@ -1157,7 +1157,7 @@ impl Engine {
             };
             let _guard = rt.enter();
             let sp = SpClient::new(ApiClient::from_session(&prefetch_session));
-            let permits = Arc::new(tokio::sync::Semaphore::new(2));
+            let permits = Arc::new(tokio::sync::Semaphore::new(3));
             let handle = rt.handle().clone();
             while let Ok(job) = prefetch_rx.recv() {
                 let sp = sp.clone();
@@ -1449,38 +1449,47 @@ impl Engine {
         if !self.queue.auto_advance || self.queue.repeat == RepeatMode::Track {
             return;
         }
-        let Some(next) = self.queue.upcoming(4).into_iter().map(|u| u.track).find(|t| t.narration.is_none()) else {
-            return;
-        };
-        if next.uri.is_empty()
-            || rustify_core::local_files::is_local_uri(&next.uri)
-            || next.duration_ms > 10 * 60 * 1000
-            || self
-                .state
-                .now_playing
-                .as_ref()
-                .map(|t| t.uri == next.uri)
-                .unwrap_or(false)
-        {
-            return;
-        }
-        {
-            let Ok(mut guard) = self.prefetching.lock() else {
-                return;
-            };
-            if !guard.insert(next.uri.clone()) {
-                return;
+        // Warm the next three tracks, not only the immediate one, so that
+        // skipping twice does not wait on the network again. Jobs that are
+        // already in flight or cached are skipped by the set and the cache.
+        let upcoming: Vec<_> = self
+            .queue
+            .upcoming(4)
+            .into_iter()
+            .map(|u| u.track)
+            .filter(|t| t.narration.is_none())
+            .filter(|t| {
+                !t.uri.is_empty()
+                    && !rustify_core::local_files::is_local_uri(&t.uri)
+                    && t.duration_ms <= 10 * 60 * 1000
+                    && !self
+                        .state
+                        .now_playing
+                        .as_ref()
+                        .map(|now| now.uri == t.uri)
+                        .unwrap_or(false)
+            })
+            .take(3)
+            .collect();
+        for next in upcoming {
+            {
+                let Ok(mut guard) = self.prefetching.lock() else {
+                    return;
+                };
+                if !guard.insert(next.uri.clone()) {
+                    continue;
+                }
             }
-        }
-        let uri = next.uri;
-        let job = PrefetchJob {
-            uri: uri.clone(),
-            cache: self.cache.clone(),
-            prefetching: self.prefetching.clone(),
-        };
-        if self.prefetch_tx.send(job).is_err() {
-            if let Ok(mut guard) = self.prefetching.lock() {
-                guard.remove(&uri);
+            let uri = next.uri;
+            let job = PrefetchJob {
+                uri: uri.clone(),
+                cache: self.cache.clone(),
+                prefetching: self.prefetching.clone(),
+            };
+            if self.prefetch_tx.send(job).is_err() {
+                if let Ok(mut guard) = self.prefetching.lock() {
+                    guard.remove(&uri);
+                }
             }
         }
     }

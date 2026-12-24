@@ -1,3 +1,13 @@
+[profile.release]
+# A phone installs this from a sideloading tool, so every megabyte counts:
+# link-time optimization across the workspace, one codegen unit so it can
+# actually inline, and no unwind tables nobody catches (there is no
+# catch_unwind in the workspace; the crash note is a panic hook, which
+# still runs before the abort).
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
 [workspace]
 resolver = "2"
 members = [

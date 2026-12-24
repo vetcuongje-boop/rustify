@@ -1187,9 +1187,37 @@ impl Desk {
                 1 => FpsLimit::Fps90,
                 _ => FpsLimit::Adaptive,
             };
+            self.extra.fps_custom = 0;
             self.save();
         }
         para(ui, tr("Adaptive follows the display refresh rate."));
+        // Any exact rate between the floor and what no display passes yet:
+        // the host then paces real frames to it instead of the refresh alone.
+        let b = self.setting(ui, tr("Custom frame rate"));
+        let mut custom = f32::from(if self.extra.fps_custom > 0 {
+            self.extra.fps_custom
+        } else {
+            match self.extra.fps_limit {
+                FpsLimit::Fps60 => 60,
+                FpsLimit::Fps90 => 90,
+                FpsLimit::Adaptive => 120,
+            }
+        });
+        if ui
+            .in_rect("fps-custom", b, |ui| {
+                ui.add(Slider::new(&mut custom, f32::from(FPS_MIN)..=f32::from(FPS_MAX)).width(b.width()).step(1.))
+            })
+            .changed()
+        {
+            self.extra.fps_custom = (custom.round() as u16).clamp(FPS_MIN, FPS_MAX);
+            self.save();
+        }
+        let fps_note = if self.extra.fps_custom > 0 {
+            tf("Custom frame rate: {fps} fps. Above the display rate it follows the display.", &[("fps", &self.extra.fps_custom.to_string())])
+        } else {
+            tr("Drag the slider for an exact frame rate from 10 to 144 fps.").to_owned()
+        };
+        para(ui, &fps_note);
         if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
             self.extra.eco ^= true;
             self.save()

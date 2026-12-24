@@ -73,6 +73,15 @@ pub use theme::{Surface, Theme};
 pub use ui::{Ui, Widget};
 /// The windowing library rust-glass runs on, for [`App::window_created`].
 pub use winit;
+/// The major version of iOS the app runs on, so appearance code can use what
+/// the system itself offers (liquid glass edges from iOS 26). 0 elsewhere.
+#[cfg(target_os = "ios")]
+pub use ios::os_major;
+/// The major version of iOS the app runs on. Always 0 off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn os_major() -> u32 {
+    0
+}
 
 /// Everything an app usually needs: `use rust_glass::prelude::*;`
 pub mod prelude {
