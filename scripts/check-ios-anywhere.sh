@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 tools=$(mktemp -d)
 trap 'rm -rf "$tools"' EXIT
-mkdir "$tools/sdk"
+mkdir "$tools/sdk" "$tools/bin"
 cat > "$tools/cc" <<'CC'
 #!/bin/bash
 # Build scripts ask which compiler this is. Everything else gets an empty file.
@@ -29,14 +29,15 @@ for a in "$@"; do
     esac
 done
 AR
-cat > "$tools/xcrun" <<XCRUN
+cat > "$tools/bin/xcrun" <<XCRUN
 #!/bin/bash
 case "\$*" in
 *version*) echo 18.0 ;;
 *) echo "$tools/sdk" ;;
 esac
 XCRUN
-chmod +x "$tools"/{cc,ar,xcrun}
-export PATH="$tools:$PATH" SDKROOT="$tools/sdk" IPHONEOS_DEPLOYMENT_TARGET=16.0
+chmod +x "$tools"/{cc,ar,bin/xcrun}
+# Only xcrun goes on the path: build scripts themselves are linked with the real cc.
+export PATH="$tools/bin:$PATH" SDKROOT="$tools/sdk" IPHONEOS_DEPLOYMENT_TARGET=16.0
 export CC_aarch64_apple_ios="$tools/cc" CXX_aarch64_apple_ios="$tools/cc" AR_aarch64_apple_ios="$tools/ar"
 cargo check --locked --target aarch64-apple-ios -p rustify "$@"
