@@ -19,6 +19,23 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
+  types:
+    name: iOS code
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: |
+          set -o pipefail
+          scripts/check-ios-anywhere.sh --keep-going --message-format=short 2>&1 | tee check.log
+      - name: Report errors
+        if: failure()
+        run: python3 .github/report.py check.log ios
+
   shared:
     name: Shared code
     runs-on: ubuntu-24.04
