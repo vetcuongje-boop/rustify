@@ -261,8 +261,9 @@ pub(crate) fn set_orientation(window: &Window, mode: u32) {
         let controller: &AnyObject = controller.cast::<AnyObject>().as_ref();
         let mut asked = false;
         if let Some(prefs_class) = AnyClass::get(c"UIViewControllerGeometryPreferences") {
+            let prefs: Allocated<AnyObject> = msg_send![prefs_class, alloc];
             let prefs: Retained<AnyObject> =
-                msg_send![prefs_class, initWithInterfaceOrientations: mask];
+                msg_send![prefs, initWithInterfaceOrientations: mask];
             let () = msg_send![
                 controller,
                 requestGeometryUpdateWithPreferences: &*prefs,
