@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - "arena/**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
     inputs:
@@ -28,6 +30,8 @@ jobs:
   ipa:
     name: IPA
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -53,6 +57,19 @@ jobs:
           name: Rustify-ios
           path: dist/ios/*.ipa
           if-no-files-found: error
+      - name: Checksums
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cd dist/ios && sha256sum *.ipa > ../../SHA256SUMS.txt
+      - name: Publish release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/ios/*.ipa
+            SHA256SUMS.txt
       - name: Report errors
         if: failure()
         run: |

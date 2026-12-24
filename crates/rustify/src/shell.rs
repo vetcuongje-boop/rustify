@@ -296,6 +296,12 @@ impl Desk {
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
         self.v.phone = phone::fits(ctx.screen);
+        if cfg!(target_os = "ios") && !self.extra.orientation_applied {
+            self.extra.orientation_applied = true;
+            ctx.host_commands.push(
+                rust_glass::context::HostCommand::SetOrientation(self.extra.orientation.mode()),
+            );
+        }
         if self.v.phone {
             // A finger needs more than a pointer.
             self.look.row = self.look.row.max(56.);

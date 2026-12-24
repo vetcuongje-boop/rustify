@@ -12,6 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(target_os = "ios")]
+const RELEASES_API: &str = "https://api.github.com/repos/vetcuongje-boop/rustify/releases/latest";
+#[cfg(not(target_os = "ios"))]
 const RELEASES_API: &str = "https://api.github.com/repos/Davidonchik/rustify/releases/latest";
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
@@ -85,7 +88,12 @@ fn asset_name(version: &str) -> String {
     format!("Rustify-{version}-macos-universal.zip")
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "ios")]
+fn asset_name(version: &str) -> String {
+    format!("Rustify-{version}-ios-arm64.ipa")
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 fn asset_name(version: &str) -> String {
     format!("Rustify-{version}-linux-x86_64")
 }
@@ -201,6 +209,10 @@ enum StagedInstall {
         target_app: PathBuf,
         script_dir: PathBuf,
     },
+    #[cfg(target_os = "ios")]
+    IosPackage {
+        path: PathBuf,
+    },
 }
 
 struct StagedUpdate {
@@ -224,6 +236,10 @@ impl Drop for StagedUpdate {
             } => {
                 let _ = fs::remove_dir_all(new_app);
                 let _ = fs::remove_dir_all(script_dir);
+            }
+            #[cfg(target_os = "ios")]
+            StagedInstall::IosPackage { path } => {
+                let _ = fs::remove_file(path);
             }
         }
     }
@@ -310,7 +326,7 @@ fn download_to_part(
     Ok(())
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 fn finalize_update(_r: &UpdateRelease, _part: &Path) -> Result<(PathBuf, PathBuf, bool), String> {
     Err(tr("Automatic updates aren't supported on this platform").into())
 }
@@ -458,7 +474,7 @@ fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, Stri
     })
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 fn stage_update(
     r: &UpdateRelease,
     part: &Path,
@@ -496,6 +512,39 @@ fn stage_update(
 }
 
 #[cfg(target_os = "macos")]
+fn stage_update(
+    r: &UpdateRelease,
+    part: &Path,
+    _progress: &DownloadProgress,
+) -> Result<StagedUpdate, String> {
+    Ok(StagedUpdate {
+        install: finalize_update(r, part)?,
+        cleanup: true,
+    })
+}
+
+#[cfg(target_os = "ios")]
+fn finalize_update(r: &UpdateRelease, part: &Path) -> Result<StagedInstall, String> {
+    let dir = update_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("updates folder: {e}"))?;
+    // Only the newest package is worth keeping around for the share sheet.
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let stale = entry.path();
+            if stale.extension().and_then(|e| e.to_str()) == Some("ipa") {
+                let _ = fs::remove_file(stale);
+            }
+        }
+    }
+    let dest = dir.join(&r.asset);
+    if fs::rename(part, &dest).is_err() {
+        fs::copy(part, &dest).map_err(|e| format!("stage update: {e}"))?;
+        let _ = fs::remove_file(part);
+    }
+    Ok(StagedInstall::IosPackage { path: dest })
+}
+
+#[cfg(target_os = "ios")]
 fn stage_update(
     r: &UpdateRelease,
     part: &Path,
@@ -622,6 +671,15 @@ impl StagedUpdate {
                     .map_err(|e| format!("launch updater helper: {e}"))?;
                 self.cleanup = false;
                 let _ = (new_app, target_app);
+                Ok(())
+            }
+            #[cfg(target_os = "ios")]
+            StagedInstall::IosPackage { path } => {
+                // The package itself is not installed from here: it goes to
+                // the share sheet, and the installer app the listener picks
+                // (TrollStore, eSign, SideStore) takes it from there.
+                rust_glass::open_package_file(&path.to_string_lossy());
+                self.cleanup = false;
                 Ok(())
             }
         }
@@ -886,7 +944,10 @@ impl Updater {
         }
         let release = self.offer.clone().unwrap();
         let screen = ctx.screen;
-        let area = Rect::from_center_size(screen.center(), vec2(446., 274.));
+        let area = Rect::from_center_size(
+            screen.center(),
+            vec2((446.0f32).min(screen.width() - 24.), 274.),
+        );
         let layer = ctx.layer(Id::new("update-modal-scrim"), Order::Modal);
         ctx.interact(
             Id::new("update-modal-block"),
@@ -995,7 +1056,11 @@ impl Updater {
                         tr("Pause")
                     }
                 } else if ready {
-                    tr("Update & Restart")
+                    if cfg!(target_os = "ios") {
+                        tr("Install update")
+                    } else {
+                        tr("Update & Restart")
+                    }
                 } else if failed {
                     tr("Try Again")
                 } else {
@@ -1028,9 +1093,20 @@ impl Updater {
                 match staged.install() {
                     Ok(()) => {
                         self.installed = true;
-                        self.restarting = true;
-                        ctx.host_commands
-                            .push(rust_glass::context::HostCommand::Close);
+                        if cfg!(target_os = "ios") {
+                            // The package goes to whichever installer app the
+                            // listener picks from the share sheet; this copy
+                            // stays alive and keeps playing.
+                            self.status = tr(
+                                "Pick TrollStore, eSign or SideStore to install the update",
+                            )
+                            .into();
+                            self.dismiss(now);
+                        } else {
+                            self.restarting = true;
+                            ctx.host_commands
+                                .push(rust_glass::context::HostCommand::Close);
+                        }
                     }
                     Err(e) => {
                         drop(staged);

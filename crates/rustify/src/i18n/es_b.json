@@ -679,5 +679,14 @@
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Frecuencia personalizada: {fps} fps. Por encima de la pantalla, sigue a la pantalla.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Arrastra el deslizador para una frecuencia exacta de 10 a 144 fps.",
  "{n} ms": "{n} ms",
- "Drag the slider for an exact frame rate from 10 to 120 fps.": "Arrastra el deslizador para una frecuencia exacta de 10 a 120 fps."
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Arrastra el deslizador para una frecuencia exacta de 10 a 120 fps.",
+ "Orientation": "Orientación",
+ "Follow device": "Seguir el dispositivo",
+ "Portrait": "Vertical",
+ "Landscape": "Horizontal",
+ "Landscape uses the window layout; portrait uses the phone layout.": "La horizontal usa el diseño de ventana y la vertical el del teléfono.",
+ "Made by {author}.": "Hecho por {author}.",
+ "View source": "Ver el código fuente",
+ "Install update": "Instalar actualización",
+ "Pick TrollStore, eSign or SideStore to install the update": "Elige TrollStore, eSign o SideStore para instalar la actualización"
 }

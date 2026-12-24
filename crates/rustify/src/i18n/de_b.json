@@ -679,5 +679,14 @@
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Benutzerdefinierte Bildrate: {fps} fps. Über der Anzeige folgt sie der Anzeige.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Ziehen Sie den Regler für eine genaue Bildrate von 10 bis 144 fps.",
  "{n} ms": "{n} ms",
- "Drag the slider for an exact frame rate from 10 to 120 fps.": "Ziehen Sie den Regler für eine genaue Bildrate von 10 bis 120 fps."
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Ziehen Sie den Regler für eine genaue Bildrate von 10 bis 120 fps.",
+ "Orientation": "Ausrichtung",
+ "Follow device": "Gerät folgen",
+ "Portrait": "Hochformat",
+ "Landscape": "Querformat",
+ "Landscape uses the window layout; portrait uses the phone layout.": "Querformat nutzt das Fensterlayout, Hochformat das Telefonlayout.",
+ "Made by {author}.": "Erstellt von {author}.",
+ "View source": "Quellcode ansehen",
+ "Install update": "Update installieren",
+ "Pick TrollStore, eSign or SideStore to install the update": "Wähle TrollStore, eSign oder SideStore, um das Update zu installieren"
 }

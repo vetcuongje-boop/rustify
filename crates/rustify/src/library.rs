@@ -1225,6 +1225,31 @@ impl Desk {
             tr("Drag the slider for an exact frame rate from 10 to 120 fps.").to_owned()
         };
         para(ui, &fps_note);
+        if cfg!(target_os = "ios") {
+            let b = combo_rect(self.setting(ui, tr("Orientation")));
+            let mut picked_mode = self.extra.orientation as usize;
+            let mode_labels = [tr("Follow device"), tr("Portrait"), tr("Landscape")];
+            let picked = ui.in_rect("orientation", b, |ui| {
+                ComboBox::new(&mut picked_mode, &mode_labels)
+                    .width(b.width())
+                    .show(ui)
+            });
+            if picked {
+                let next = Orientation::ALL[picked_mode];
+                if next != self.extra.orientation {
+                    self.extra.orientation = next;
+                    self.extra.orientation_applied = true;
+                    self.save();
+                    ui.ctx.host_commands.push(
+                        rust_glass::context::HostCommand::SetOrientation(next.mode()),
+                    );
+                }
+            }
+            para(
+                ui,
+                tr("Landscape uses the window layout; portrait uses the phone layout."),
+            );
+        }
         if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
             self.extra.eco ^= true;
             self.save()
@@ -1442,15 +1467,23 @@ impl Desk {
         );
         para(ui, &about);
         para(ui, tr("PlayPlay resources by SpotiRip-Lossless, CC BY-NC-SA 4.0."));
+        para(
+            ui,
+            &tf("Made by {author}.", &[("author", "vetcuongje-boop")]),
+        );
         let u = row(ui, 42.);
         text(ui, sub(u, 0., 0., u.width() - 200., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
         if pill(ui, "copy-debug-info", sub(u, u.width() - 176., 2., 176., 38.), tr("Copy debug info"), Some(Icon::Copy), false) {
             self.v.copy_debug_info = true
         }
         para(ui, tr("For bug reports: this build, your system and how playback does. No account, file or song names."));
-        if !MOBILE {
+        if !MOBILE || cfg!(target_os = "ios") {
             self.update_settings(ui)
         }
+        ui.hyperlink(
+            tr("View source"),
+            "https://github.com/vetcuongje-boop/rustify",
+        );
         ui.hyperlink(
             tr("View license"),
             "https://creativecommons.org/licenses/by-nc-sa/4.0/",

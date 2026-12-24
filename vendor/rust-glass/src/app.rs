@@ -891,6 +891,14 @@ impl<A: App> Host<A> {
                 }
                 #[cfg(not(target_os = "ios"))]
                 HostCommand::OpenUrl(u) => open_url(&u),
+                #[cfg(target_os = "ios")]
+                HostCommand::SetOrientation(mode) => {
+                    if let Some(l) = &self.live {
+                        crate::ios::set_orientation(&l.window, mode);
+                    }
+                }
+                #[cfg(not(target_os = "ios"))]
+                HostCommand::SetOrientation(_) => {}
                 HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
                     self.hide(el);
                     el.exit();

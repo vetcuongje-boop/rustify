@@ -82,6 +82,14 @@ pub use ios::os_major;
 pub fn os_major() -> u32 {
     0
 }
+/// Presents the system share sheet for a package file (an IPA on iOS), so the
+/// installer apps that registered for it can open it. A no-op off iOS.
+#[cfg(target_os = "ios")]
+pub use ios::open_package_file;
+/// Presents the system share sheet for a package file. Off iOS there is no
+/// share sheet to present, so this does nothing.
+#[cfg(not(target_os = "ios"))]
+pub fn open_package_file(_path: &str) {}
 
 /// Everything an app usually needs: `use rust_glass::prelude::*;`
 pub mod prelude {

@@ -679,5 +679,14 @@
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Tốc độ khung hình tùy chỉnh: {fps} fps. Trên mức màn hình, nó theo màn hình.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Hãy kéo thanh trượt để đặt tốc độ khung hình chính xác từ 10 đến 144 fps.",
  "{n} ms": "{n} ms",
- "Drag the slider for an exact frame rate from 10 to 120 fps.": "Hãy kéo thanh trượt để đặt tốc độ khung hình chính xác từ 10 đến 120 fps."
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Hãy kéo thanh trượt để đặt tốc độ khung hình chính xác từ 10 đến 120 fps.",
+ "Orientation": "Hướng màn hình",
+ "Follow device": "Theo thiết bị",
+ "Portrait": "Dọc",
+ "Landscape": "Ngang",
+ "Landscape uses the window layout; portrait uses the phone layout.": "Bản ngang dùng giao diện cửa sổ, bản dọc dùng giao diện điện thoại.",
+ "Made by {author}.": "Phát triển bởi {author}.",
+ "View source": "Xem mã nguồn",
+ "Install update": "Cài bản cập nhật",
+ "Pick TrollStore, eSign or SideStore to install the update": "Chọn TrollStore, eSign hoặc SideStore để cài bản cập nhật"
 }

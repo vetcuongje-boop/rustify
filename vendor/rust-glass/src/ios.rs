@@ -32,6 +32,12 @@ thread_local! {
     static KEYBOARD: Cell<f32> = const { Cell::new(0.0) };
 }
 
+thread_local! {
+    /// The root view controller, remembered so a package file can be handed
+    /// to the share sheet without a window at hand.
+    static CONTROLLER: Cell<usize> = const { Cell::new(0) };
+}
+
 fn send(events: Vec<Event>) {
     SEND.with_borrow(|s| {
         if let Some(s) = s {
@@ -141,6 +147,9 @@ impl Keys {
     pub fn new(window: &Window, to: impl Fn(Vec<Event>) + 'static) -> Option<Self> {
         let RawWindowHandle::UiKit(handle) = window.window_handle().ok()?.as_raw() else { return None };
         SEND.set(Some(Box::new(to)));
+        if let Some(vc) = handle.ui_view_controller {
+            remember(vc.cast::<AnyObject>());
+        }
         const EDITING_CHANGED: usize = 1 << 17;
         const EDITING_ENDED_ON_EXIT: usize = 1 << 19;
         unsafe {
@@ -214,6 +223,7 @@ pub(crate) fn open_url(window: &Window, url: &str) {
     let Ok(handle) = window.window_handle() else { return };
     let RawWindowHandle::UiKit(handle) = handle.as_raw() else { return };
     let Some(controller) = handle.ui_view_controller else { return };
+    remember(controller.cast::<AnyObject>());
     unsafe {
         let controller: &AnyObject = controller.cast::<AnyObject>().as_ref();
         let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)];
@@ -227,6 +237,105 @@ pub(crate) fn open_url(window: &Window, url: &str) {
             completion: NoBlock(std::ptr::null())
         ];
     }
+}
+
+fn remember(controller: std::ptr::NonNull<AnyObject>) {
+    CONTROLLER.with(|c| c.set(controller.as_ptr() as usize));
+}
+
+/// Asks the system to rotate to the orientation `mode` names: 0 follows the
+/// device, 1 is portrait, 2 landscape. The geometry request is the iOS 16
+/// way; older systems get the device orientation key instead.
+pub(crate) fn set_orientation(window: &Window, mode: u32) {
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::UiKit(handle) = handle.as_raw() else { return };
+    let Some(controller) = handle.ui_view_controller else { return };
+    remember(controller.cast::<AnyObject>());
+    // UIInterfaceOrientationMask: portrait 1, landscape right 4, left 8.
+    let mask: usize = match mode {
+        1 => 1,
+        2 => 4 | 8,
+        _ => 15,
+    };
+    unsafe {
+        let controller: &AnyObject = controller.cast::<AnyObject>().as_ref();
+        let mut asked = false;
+        if let Some(prefs_class) = AnyClass::get(c"UIViewControllerGeometryPreferences") {
+            let prefs: Option<Retained<AnyObject>> =
+                msg_send![prefs_class, initWithInterfaceOrientations: mask];
+            if let Some(prefs) = prefs {
+                let () = msg_send![
+                    controller,
+                    requestGeometryUpdateWithPreferences: &*prefs,
+                    completionHandler: NoBlock(std::ptr::null())
+                ];
+                asked = true;
+            }
+        }
+        if !asked && mode != 0 {
+            // UIInterfaceOrientation: portrait 1, landscape left 4.
+            let raw: i32 = if mode == 1 { 1 } else { 4 };
+            let device: Option<Retained<AnyObject>> = msg_send![class!(UIDevice), currentDevice];
+            let number: Option<Retained<AnyObject>> =
+                msg_send![class!(NSNumber), numberWithInt: raw];
+            if let (Some(device), Some(number)) = (device, number) {
+                let () = msg_send![&*device, setValue: &*number, forKey: &*NSString::from_str("orientation")];
+                let () = msg_send![class!(UIViewController), attemptRotationToDeviceOrientation];
+            }
+        }
+    }
+}
+
+/// Shows the system share sheet for the package at `path`, so an installer
+/// app that registered for packages (TrollStore, eSign, SideStore) can open
+/// it. The controller is the one remembered from the window.
+pub fn open_package_file(path: &str) {
+    CONTROLLER.with(|c| {
+        let raw = c.get();
+        if raw == 0 {
+            return;
+        }
+        unsafe {
+            let controller: &AnyObject = &*(raw as *const AnyObject);
+            let url: Option<Retained<AnyObject>> =
+                msg_send![class!(NSURL), fileURLWithPath: &*NSString::from_str(path)];
+            let Some(url) = url else { return };
+            let items: Option<Retained<AnyObject>> =
+                msg_send![class!(NSArray), arrayWithObject: &*url];
+            let Some(items) = items else { return };
+            let sheet: Allocated<AnyObject> = msg_send![class!(UIActivityViewController), alloc];
+            let sheet: Option<Retained<AnyObject>> = msg_send![
+                sheet,
+                initWithActivityItems: &*items,
+                applicationActivities: std::ptr::null::<AnyObject>()
+            ];
+            let Some(sheet) = sheet else { return };
+            // An iPad popover needs an anchor or the presentation is refused.
+            let popover: Option<Retained<AnyObject>> =
+                msg_send![&*sheet, popoverPresentationController];
+            if let Some(popover) = popover {
+                let view: Option<Retained<AnyObject>> = msg_send![controller, view];
+                if let Some(view) = view {
+                    let () = msg_send![&*popover, setSourceView: &*view];
+                    let bounds: NSRect = msg_send![&*view, bounds];
+                    let anchor = NSRect::new(
+                        NSPoint::new(
+                            bounds.origin.x + bounds.size.width / 2.0,
+                            bounds.origin.y + bounds.size.height / 2.0,
+                        ),
+                        NSSize::new(1.0, 1.0),
+                    );
+                    let () = msg_send![&*popover, setSourceRect: anchor];
+                }
+            }
+            let () = msg_send![
+                controller,
+                presentViewController: &*sheet,
+                animated: true,
+                completion: NoBlock(std::ptr::null())
+            ];
+        }
+    });
 }
 
 pub(crate) struct Clipboard;

@@ -679,5 +679,14 @@
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Niestandardowa liczba klatek: {fps} kl/s. Powyżej odświeżania ekranu podąża za ekranem.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Przeciągnij suwak, aby ustawić dokładną liczbę klatek od 10 do 144 kl/s.",
  "{n} ms": "{n} ms",
- "Drag the slider for an exact frame rate from 10 to 120 fps.": "Przeciągnij suwak, aby ustawić dokładną liczbę klatek od 10 do 120 kl/s."
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Przeciągnij suwak, aby ustawić dokładną liczbę klatek od 10 do 120 kl/s.",
+ "Orientation": "Orientacja",
+ "Follow device": "Za urządzeniem",
+ "Portrait": "Pionowa",
+ "Landscape": "Pozioma",
+ "Landscape uses the window layout; portrait uses the phone layout.": "Pozioma używa układu okna, pionowa układu telefonu.",
+ "Made by {author}.": "Autor: {author}.",
+ "View source": "Zobacz źródło",
+ "Install update": "Zainstaluj aktualizację",
+ "Pick TrollStore, eSign or SideStore to install the update": "Wybierz TrollStore, eSign lub SideStore, aby zainstalować aktualizację"
 }

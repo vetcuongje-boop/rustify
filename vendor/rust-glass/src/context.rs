@@ -246,6 +246,9 @@ pub enum HostCommand {
     Copy(String),
     /// Open a web address in the default browser.
     OpenUrl(String),
+    /// Ask the host to rotate the window (iOS only): 0 follows the device,
+    /// 1 is portrait, 2 is landscape.
+    SetOrientation(u32),
     /// Close the window and end [`run`](crate::run).
     Close,
     /// Hide the window. The app keeps running and can show it again.

@@ -679,5 +679,14 @@
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Пользовательская частота кадров: {fps} к/с. Выше частоты дисплея он следует за дисплеем.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Перетащите ползунок, чтобы задать точную частоту от 10 до 144 к/с.",
  "{n} ms": "{n} ms",
- "Drag the slider for an exact frame rate from 10 to 120 fps.": "Перетащите ползунок, чтобы задать точную частоту от 10 до 120 к/с."
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Перетащите ползунок, чтобы задать точную частоту от 10 до 120 к/с.",
+ "Orientation": "Ориентация",
+ "Follow device": "Следовать устройству",
+ "Portrait": "Книжная",
+ "Landscape": "Альбомная",
+ "Landscape uses the window layout; portrait uses the phone layout.": "В альбомной ориентации — оконная раскладка, в книжной — телефонная.",
+ "Made by {author}.": "Автор: {author}.",
+ "View source": "Исходный код",
+ "Install update": "Установить обновление",
+ "Pick TrollStore, eSign or SideStore to install the update": "Выберите TrollStore, eSign или SideStore, чтобы установить обновление"
 }

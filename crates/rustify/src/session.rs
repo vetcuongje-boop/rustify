@@ -353,8 +353,9 @@ impl Desk {
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
-        // What is installed there comes from a signed package, not from the app itself.
-        if !MOBILE {
+        // On iOS the downloaded package is handed to the installer app, so
+        // the check runs there too; elsewhere it replaces the program itself.
+        if !MOBILE || cfg!(target_os = "ios") {
             d.updater.check(false)
         }
         d

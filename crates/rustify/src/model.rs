@@ -276,6 +276,29 @@ pub const FPS_MAX: u16 = 120;
 pub fn fps_interval(fps: u16) -> std::time::Duration {
     std::time::Duration::from_nanos(1_000_000_000 / u64::from(fps.clamp(FPS_MIN, FPS_MAX)))
 }
+/// Which way up the phone is held. Landscape gets the window layout because
+/// the phone layout is picked by width, and a turned phone is wide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Orientation {
+    #[default]
+    Auto,
+    Portrait,
+    Landscape,
+}
+
+impl Orientation {
+    pub const ALL: [Orientation; 3] = [Orientation::Auto, Orientation::Portrait, Orientation::Landscape];
+
+    /// The mode numbers the host asks the system for: 0 follows the device,
+    /// 1 is portrait, 2 is landscape.
+    pub fn mode(self) -> u32 {
+        match self {
+            Orientation::Auto => 0,
+            Orientation::Portrait => 1,
+            Orientation::Landscape => 2,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ArtworkQuality {
     Low,
@@ -478,6 +501,12 @@ pub struct Extras {
     /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
     #[serde(default)]
     pub fps_custom: u16,
+    /// Which way up the phone is held, on a phone.
+    #[serde(default)]
+    pub orientation: Orientation,
+    /// The saved orientation has been handed to the host this run.
+    #[serde(skip_serializing)]
+    pub orientation_applied: bool,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
     pub output: Option<String>,
