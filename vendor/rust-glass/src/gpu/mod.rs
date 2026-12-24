@@ -156,7 +156,8 @@ pub enum Quality {
     /// most: glass costs by the pixels it covers.
     Reduced,
     /// The least work: no shadow, no rainbow edges, no light spilled onto
-    /// edges, and blur read with plain filtering.
+    /// edges, and the backdrop read sharp instead of blurred, which skips
+    /// the blur chain entirely.
     Low,
 }
 
@@ -1517,12 +1518,12 @@ impl Renderer {
     #[cfg(test)]
     fn plan(data: &DrawData, screen: Px, grid: &mut Grid) -> Plan {
         let mut plan = Plan::default();
-        Self::plan_into(data, screen, grid, &mut plan);
+        Self::plan_into(data, screen, grid, &mut plan, false);
         plan
     }
 
     /// Plans into `plan`, reusing what it holds from the last frame.
-    fn plan_into(data: &DrawData, screen: Px, grid: &mut Grid, plan: &mut Plan) {
+    fn plan_into(data: &DrawData, screen: Px, grid: &mut Grid, plan: &mut Plan, sharp: bool) {
         grid.reset(screen);
         let Plan { passes, shapes, pass_shapes, spare } = plan;
         for mut p in passes.drain(..) {
@@ -1590,6 +1591,9 @@ impl Renderer {
                     let (lod, reach) = glass_reach(g, &b, probe != u32::MAX, data.ppp);
                     let reads = b.grow(reach).intersect(&screen);
                     let first = first_level(g, data.probes.get(probe as usize).map(|p| p.1));
+                    // At the lowest step the blur chain costs more than it
+                    // shows: reading the sharp capture skips every level.
+                    let (lod, first) = if sharp { (0, 0) } else { (lod, first) };
                     pass.glass.push(GlassUse { index, probe, drawn, reads, lod, first });
                 }
             }
@@ -1706,7 +1710,7 @@ impl Renderer {
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let mut grid = std::mem::take(&mut self.grid);
         let mut plan = std::mem::take(&mut self.plan);
-        Self::plan_into(data, screen, &mut grid, &mut plan);
+        Self::plan_into(data, screen, &mut grid, &mut plan, self.quality_step() >= 2);
         self.grid = grid;
         // Backdrops for the passes with glass. A new one makes the frame full.
         for (pi, pass) in plan.passes.iter().enumerate() {
