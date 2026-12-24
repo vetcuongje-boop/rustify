@@ -39,8 +39,8 @@ cargo build --locked --release --target aarch64-apple-ios -p rustify "$@"
 # of the latter is that of macOS, so nothing here may be from a Mac only.
 app=target/aarch64-apple-ios/release/Rustify
 {
-    llvm-otool -L "$app"
-    llvm-otool -l "$app" | grep -A5 LC_BUILD_VERSION
+    llvm-objdump --macho --dylibs-used "$app"
+    llvm-objdump --macho --private-headers "$app" | grep -A6 LC_BUILD_VERSION
     llvm-nm -u -m "$app" | sed -n 's/.*external \(_[^ ]*\).*(from libSystem.*/\1/p' | sort | fmt -w 180
 } > "$work/uses.txt"
 cat "$work/uses.txt"

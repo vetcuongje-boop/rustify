@@ -473,13 +473,14 @@ impl Desk {
     /// under the name.
     pub fn poster(&mut self, ui: &mut Ui, (art, round, fallback): (&ImageSet, bool, Icon), kind: &str, title: &str, verified: bool, below: f32) -> Rect {
         let z = head_cover(ui.available_width());
-        let a = row(ui, z);
-        self.hero_cover(ui, sub(a, 0., 0., z, z), art, round, fallback);
-        let b = Rect { min: vec2(a.left() + z + 24., a.top()), max: a.max };
-        let w = b.width();
+        let w = ui.available_width() - z - 24.;
         let sizes = if z > 200. { [96., 72., 48.] } else if z > 140. { [64., 48., 32.] } else { [40., 32., 24.] };
         let one = sizes.into_iter().find(|s| ui.ctx.measure(title, *s, Weight::Black).x <= w);
         let l = clamp(ui, title, one.unwrap_or(sizes[2]), Weight::Black, w, if one.is_some() { 1 } else { 2 });
+        // Next to the small cover of a phone the words can be the taller of the two.
+        let a = row(ui, z.max(below + l.size.y + 24.).round());
+        self.hero_cover(ui, sub(a, 0., 0., z, z), art, round, fallback);
+        let b = Rect { min: vec2(a.left() + z + 24., a.top()), max: a.max };
         let y = a.bottom() - below - l.size.y;
         ui.painter().text(vec2(b.left(), y.round()), &l, text_color());
         let mut x = 0.;

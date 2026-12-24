@@ -107,6 +107,8 @@ struct Rustify {
 /// Phones and tablets: one window that fills the screen, no tray, no pointer, and no files but
 /// those of the app.
 const MOBILE: bool = cfg!(target_os = "ios");
+/// What the app is running on, to be translated.
+const THIS_DEVICE: &str = if MOBILE { "This device" } else { "This computer" };
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = if MOBILE { (320., 480.) } else { (760., 540.) };
 /// The interface at 100 %, compared to the points its layout is counted in.

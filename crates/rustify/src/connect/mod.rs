@@ -215,7 +215,7 @@ impl DeviceView {
     }
     pub fn subtitle(&self) -> String {
         if self.is_self {
-            return tr("This computer").into();
+            return tr(crate::THIS_DEVICE).into();
         }
         if self.is_offline {
             return tr("Offline").into();

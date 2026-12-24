@@ -410,7 +410,7 @@ impl Desk {
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
         let flat = css::spotify() && !self.v.phone;
         // There it stands at the end of the line of buttons above.
-        let a = if flat { self.v.head_actions } else { row(ui, 38.) };
+        let a = if flat { self.v.head_actions } else { row(ui, if css::spotify() { 46. } else { 38. }) };
         self.v.head_actions = a;
         let combo_w = if flat { 176. } else { (a.width() * 0.4).clamp(150., 240.) };
         let combo = if flat { sub(a, a.width() - combo_w - 38., 11., combo_w, 34.) } else { sub(a, 0., 2., combo_w, 34.) };

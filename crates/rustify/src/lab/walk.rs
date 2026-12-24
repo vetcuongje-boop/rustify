@@ -1942,7 +1942,9 @@ async fn phone(skin: Skin, tag: &str) {
     assert!(p.0.desk().v.pane == Pane::Queue);
     p.look(&format!("{tag}-23-queue"));
     p.0.desk().v.pane = Pane::None;
+    p.0.wait().await;
     p.tap("More controls").await;
+    assert!(p.0.host.ctx.popup_open(Desk::more_id()));
     p.look(&format!("{tag}-24-controls"));
     p.tap_at(vec2(20., 120.)).await;
     p.tap("Close player").await;
@@ -1960,7 +1962,7 @@ async fn phone(skin: Skin, tag: &str) {
     p.look(&format!("{tag}-40-mix"));
     let chip = p.0.top("Transition: Auto");
     p.tap_at(chip).await;
-    assert!(p.0.desk().mixer.editor.is_some());
+    assert!(p.0.desk().mixer.editor.is_some() && p.0.find("Close").is_some());
     p.look(&format!("{tag}-41-transition"));
     p.0.tap(Key::Escape);
     p.0.wait().await;

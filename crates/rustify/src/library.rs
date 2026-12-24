@@ -1065,18 +1065,17 @@ impl Desk {
         let a = row(ui, 28.);
         if let Some(badge) = badge {
             let line = tf("Currently playing: {format}", &[("format", &display_format)]);
-            let text_w = ui.ctx.measure(&line, 14., Weight::Regular).x;
+            let badge_w = ui.ctx.measure(badge, 11.5, Weight::Semibold).x + 22.;
+            let text_w = (ui.ctx.measure(&line, 14., Weight::Regular).x + 2.).min(a.width() - badge_w - 8.);
             text(
                 ui,
-                rect(a.left(), a.top(), (text_w + 2.).min(a.width()), a.height()),
+                rect(a.left(), a.top(), text_w, a.height()),
                 &line,
                 14.,
                 Weight::Regular,
                 MUTED,
             );
-            let badge_w = ui.ctx.measure(badge, 11.5, Weight::Semibold).x + 22.;
-            let bx = (a.left() + text_w + 10.).min((a.right() - badge_w).max(a.left()));
-            let b = rect(bx, a.center().y - 11., badge_w, 22.);
+            let b = rect(a.left() + text_w + 8., a.center().y - 11., badge_w, 22.);
             ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6));
             center(ui, b, badge, 11.5, Weight::Semibold, WHITE);
         } else {
@@ -1456,7 +1455,8 @@ impl Desk {
     fn zoom_level(&mut self, ui: &mut Ui) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
         let w = ui.available_width();
-        let hint = ui.layout_text(tr("Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to 100%."), &TextStyle::new(13.).wrap(w - 122.));
+        let hint = if MOBILE { "" } else { tr("Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to 100%.") };
+        let hint = ui.layout_text(hint, &TextStyle::new(13.).wrap(w - 122.));
         let a = row(ui, hint.size.y + 224.);
         ui.painter().fill(a, 13., Color::white(0.044));
         text(ui, sub(a, 15., 12., w - 122., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);
@@ -1561,7 +1561,8 @@ impl Desk {
     }
     fn setting(&self, ui: &mut Ui, label: &str) -> Rect {
         // Three choices next to each other need the lower limit. The label wraps then.
-        let size = (ui.available_width() * 0.47).clamp(190., 266.);
+        let w = ui.available_width();
+        let size = (w * 0.47).clamp(if w < 320. { 172. } else { 190. }, 266.);
         self.setting_with(ui, label, size)
     }
     /// A line with a control of width `size` at its end. A label without enough room wraps.

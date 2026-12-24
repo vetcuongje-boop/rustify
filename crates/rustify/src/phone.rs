@@ -112,7 +112,9 @@ impl Desk {
             let mut x = w - SIDE - 32.;
             self.me(ui, sub(a, x, 10., 32., 32.));
             if matches!(self.route, Route::Search(_)) {
-                self.dj_button(rect(-99., -99., 32., 32.));
+                if bare {
+                    self.dj_button(rect(-99., -99., 32., 32.))
+                }
                 let field = x - 12. - left;
                 ui.in_rect("find", sub(a, left, 6., field, 40.), |ui| {
                     let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 40.);

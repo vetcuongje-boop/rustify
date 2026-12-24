@@ -196,6 +196,10 @@ pub fn center_whole(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c:
         return center(ui, a, s, size, weight, c);
     }
     // A long title is easier to read smaller than on two lines.
+    let one = (size * a.width() / ui.ctx.measure(s, size, weight).x).floor();
+    if one >= 14. && one >= size * 0.7 {
+        return center(ui, a, s, one, weight, c);
+    }
     let mut size = if size > 20. { (size * 0.75).round() } else { size };
     let lines = loop {
         let mut lines: Vec<String> = vec![String::new()];

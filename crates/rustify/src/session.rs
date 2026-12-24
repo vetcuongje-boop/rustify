@@ -1098,7 +1098,7 @@ impl Desk {
             .or_else(|| {
                 device.map(|d| {
                     if d.is_self {
-                        tr("This computer").into()
+                        tr(THIS_DEVICE).into()
                     } else {
                         tf("Playing on {device}", &[("device", &d.name)])
                     }

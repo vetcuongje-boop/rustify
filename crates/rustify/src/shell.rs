@@ -499,9 +499,9 @@ impl Desk {
         self.menu(ctx);
         self.credits_modal(ctx);
         self.artist_modal(ctx);
-        if !css::spotify() {
-            self.mix_editor(ctx);
-        } else {
+        // It knows itself whether this version has it as a window.
+        self.mix_editor(ctx);
+        if css::spotify() {
             self.mix_dialog(ctx);
         }
         if show_news {

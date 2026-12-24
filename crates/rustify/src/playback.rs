@@ -714,7 +714,7 @@ impl Desk {
         // Another device may not tell what it plays from. The label is then a phrase already.
         let on_device = tf("Playing on {device}", &[("device", "")]);
         if label.starts_with(&on_device)
-            || (*label == tr("This computer"))
+            || (*label == tr(THIS_DEVICE))
             || (*label == tr("Connect"))
         {
             label.clone()
@@ -821,7 +821,8 @@ impl Desk {
         let w = a.width() - 44.;
         if let Some(at) = tabs.iter().position(|p| *p == pane) {
             let mut n = at;
-            let tab_labels = [tr("Queue tab"), tr("Lyrics tab"), tr("Details tab")];
+            // The key says that it is a tab, for the translators. English has no other text for it.
+            let tab_labels = ["Queue tab", "Lyrics tab", "Details tab"].map(|key| tr(key).trim_end_matches(" tab"));
             let natural: f32 = tab_labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
             let scale = (w / natural.max(1.)).min(1.);
             ui.in_rect("tabs", sub(a, 0., 1., w, 34.), |ui| {
