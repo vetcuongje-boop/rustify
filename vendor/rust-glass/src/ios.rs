@@ -261,16 +261,14 @@ pub(crate) fn set_orientation(window: &Window, mode: u32) {
         let controller: &AnyObject = controller.cast::<AnyObject>().as_ref();
         let mut asked = false;
         if let Some(prefs_class) = AnyClass::get(c"UIViewControllerGeometryPreferences") {
-            let prefs: Option<Retained<AnyObject>> =
+            let prefs: Retained<AnyObject> =
                 msg_send![prefs_class, initWithInterfaceOrientations: mask];
-            if let Some(prefs) = prefs {
-                let () = msg_send![
-                    controller,
-                    requestGeometryUpdateWithPreferences: &*prefs,
-                    completionHandler: NoBlock(std::ptr::null())
-                ];
-                asked = true;
-            }
+            let () = msg_send![
+                controller,
+                requestGeometryUpdateWithPreferences: &*prefs,
+                completionHandler: NoBlock(std::ptr::null())
+            ];
+            asked = true;
         }
         if !asked && mode != 0 {
             // UIInterfaceOrientation: portrait 1, landscape left 4.
