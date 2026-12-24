@@ -59,7 +59,22 @@ jobs:
           if-no-files-found: error
       - name: Checksums
         if: startsWith(github.ref, 'refs/tags/v')
-        run: cd dist/ios && sha256sum *.ipa > ../../SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist/ios && sha256sum *.ipa > ../../SHA256SUMS.txt && cd ../..
+          # The desktop Release workflow may publish assets for the same
+          # tag: keep every checksum line in one file, newest per name.
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release download "${{ github.ref_name }}" --pattern SHA256SUMS.txt --dir .existing >/dev/null 2>&1 || true
+            if [ -f .existing/SHA256SUMS.txt ]; then
+              { cat .existing/SHA256SUMS.txt; cat SHA256SUMS.txt; } \
+                | awk '{f=$2; sub(/^\*/,"",f); seen[f]=$0} END { for (k in seen) print seen[k] }' \
+                | sort -k2 > SHA256SUMS.merged
+              mv SHA256SUMS.merged SHA256SUMS.txt
+            fi
+            gh release delete-asset "${{ github.ref_name }}" SHA256SUMS.txt --yes >/dev/null 2>&1 || true
+          fi
       - name: Publish release assets
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

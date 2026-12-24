@@ -194,6 +194,8 @@ jobs:
         with:
           path: release-assets
       - name: Collect assets and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${{ needs.version.outputs.version }}"
           TAG="${{ needs.version.outputs.tag }}"
@@ -212,6 +214,18 @@ jobs:
             cp "$f" release-final/
           done
           (cd release-final && sha256sum * > SHA256SUMS.txt)
+          # Another workflow may have published assets for this tag first
+          # (the iOS IPA): keep its checksum lines instead of replacing
+          # the file. The newest line per file name wins.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir .existing >/dev/null 2>&1 || true
+            if [ -f .existing/SHA256SUMS.txt ]; then
+              { cat .existing/SHA256SUMS.txt; cat release-final/SHA256SUMS.txt; } \
+                | awk '{f=$2; sub(/^\*/,"",f); seen[f]=$0} END { for (k in seen) print seen[k] }' \
+                | sort -k2 > release-final/SHA256SUMS.merged
+              mv release-final/SHA256SUMS.merged release-final/SHA256SUMS.txt
+            fi
+          fi
           ls -lh release-final
       - name: Publish GitHub Release
         env:
