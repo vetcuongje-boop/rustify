@@ -9,7 +9,7 @@
 # know is the list in symbols.txt. A symbol that is missing there stops the build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-work=$PWD/target/ios-linux
+work=${XDG_CACHE_HOME:-$HOME/.cache}/rustify-ios
 sdk=$work/sdk
 mkdir -p "$work"
 if [ ! -d "$work/zig/ziglang" ]; then
