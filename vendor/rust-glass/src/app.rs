@@ -575,7 +575,11 @@ impl<A: App> Host<A> {
         let cpu = cfg!(windows) && self.ctx.paint.software;
         config.present_mode =
             if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        config.desired_maximum_frame_latency = 1;
+        // Two frames in flight on iOS: with one, acquiring the next
+        // drawable waits for the previous frame to present, serializing
+        // the pipeline into vsync-sized hitches on the main thread. The
+        // drawable pool absorbs the extra frame.
+        config.desired_maximum_frame_latency = if cfg!(target_os = "ios") { 2 } else { 1 };
         if !cpu { surface.configure(&gpu.device, &config); }
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
         let raster = cpu.then(crate::raster::Raster::default);
@@ -1270,7 +1274,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             // above what the machine sustains behaves like a low cap
             // instead. On a fast machine the cost is a few milliseconds
             // and the display still paces.
-            let cost = self.info.ui_ms + self.info.upload_ms + self.info.acquire_ms + self.info.encode_ms;
+            // The drawable wait is excluded: it is the GPU and the
+            // display pacing, not main-thread saturation. Counting it
+            // stretched the period to twice a wait that costs no input
+            // handling and capped the rate far below the display.
+            let cost = self.info.ui_ms + self.info.upload_ms + self.info.encode_ms;
             let pace = frame_interval(self.app.frame_limit(), self.paced)
                 .unwrap_or_default()
                 .max(Duration::from_secs_f32((cost * 0.002).max(0.0)));
