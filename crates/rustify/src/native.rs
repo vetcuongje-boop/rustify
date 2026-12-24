@@ -61,6 +61,24 @@ pub fn keep_out_of_backups(dir: &std::path::Path) {
     let _ = unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) };
 }
 
+/// A phone has no terminal. The reason of a crash goes to where the Files app shows it, as
+/// `rustify-crash.txt`. Only the last few are kept.
+#[cfg(target_os = "ios")]
+pub fn note_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(folder) = pick_folder() {
+            let path = std::path::Path::new(&folder).join("rustify-crash.txt");
+            let old = std::fs::read_to_string(&path).unwrap_or_default();
+            let trace = std::backtrace::Backtrace::force_capture();
+            let mut all = format!("Rustify {}\n{info}\n{trace}\n\n{old}", env!("CARGO_PKG_VERSION"));
+            all.truncate((0..=all.len().min(60_000)).rev().find(|n| all.is_char_boundary(*n)).unwrap_or(0));
+            let _ = std::fs::write(path, all);
+        }
+        usual(info)
+    }));
+}
+
 /// The folder that the Files app and Finder show for Rustify. An app sees no other files.
 #[cfg(target_os = "ios")]
 pub fn pick_folder() -> Option<String> {

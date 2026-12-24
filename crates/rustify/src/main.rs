@@ -795,8 +795,11 @@ fn report_startup_error(error: &str) {
             );
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "ios")))]
     eprintln!("Rustify couldn’t start: {error}");
+    // This writes it down, see `note_crashes`.
+    #[cfg(target_os = "ios")]
+    panic!("{error}");
 }
 
 #[test]
@@ -810,6 +813,8 @@ fn larger_monitors_get_a_larger_interface() {
 
 fn main() {
     native::tune_allocator();
+    #[cfg(target_os = "ios")]
+    native::note_crashes();
     #[cfg(target_os = "ios")]
     native::keep_out_of_backups(&user_data::data_dir());
     let _ = i18n::init_for_launch();

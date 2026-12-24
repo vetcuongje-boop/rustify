@@ -539,7 +539,7 @@ impl<A: App> Host<A> {
         } else {
             match open(Gpu::instance(), false) {
                 Ok(gpu) => gpu,
-                Err(_) => open(Gpu::instance(), true)?,
+                Err(e) => open(Gpu::instance(), true).map_err(|_| e)?,
             }
         };
         let info = gpu.adapter.get_info();
@@ -1003,6 +1003,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.redraw = true;
                 self.run_commands(el);
             }
+            // An app cannot leave there, it can only fail.
+            Err(e) if cfg!(target_os = "ios") => panic!("no window: {e}"),
             Err(e) => {
                 self.error = Some(e);
                 el.exit();
