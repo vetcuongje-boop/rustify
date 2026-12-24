@@ -367,12 +367,12 @@ mod tests {
         s.touch(TouchPhase::Down, 200.0, 250.0);
         s.touch(TouchPhase::Move, 180.0, 252.0);
         s.touch(TouchPhase::Move, 160.0, 254.0);
-        assert_eq!(s.scrolled, vec2(-20.0, 0.0));
+        assert_eq!(s.scrolled, vec2(-40.0, 0.0));
         s.touch(TouchPhase::Cancel, 160.0, 254.0);
         s.touch(TouchPhase::Down, 200.0, 250.0);
         s.touch(TouchPhase::Move, 202.0, 230.0);
         s.touch(TouchPhase::Move, 202.0, 210.0);
-        assert_eq!(s.scrolled, vec2(-20.0, -20.0));
+        assert_eq!(s.scrolled, vec2(-40.0, -40.0));
     }
 
     #[test]
@@ -387,7 +387,7 @@ mod tests {
         s.touch(TouchPhase::Down, 100.0, 150.0);
         s.touch(TouchPhase::Move, 100.0, 130.0);
         s.touch(TouchPhase::Move, 140.0, 110.0);
-        assert_eq!((s.slid, s.scrolled.y), (40.0, -20.0));
+        assert_eq!((s.slid, s.scrolled.y), (40.0, -40.0));
     }
 
     #[test]

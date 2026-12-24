@@ -53,7 +53,7 @@ pub(crate) fn keyboard_height() -> f32 {
 pub fn os_major() -> u32 {
     static MAJOR: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *MAJOR.get_or_init(|| unsafe {
-        let Some(process) = AnyClass::get("NSProcessInfo") else { return 0 };
+        let Some(process) = AnyClass::get(c"NSProcessInfo") else { return 0 };
         let info: Option<Retained<AnyObject>> = msg_send![process, processInfo];
         let Some(info) = info else { return 0 };
         let version: Option<Retained<NSString>> = msg_send![&*info, operatingSystemVersionString];
