@@ -1,5 +1,0 @@
-ph-spotify-10-episode ph-spotify-04-playlist ph-spotify-41-transition ph-spotify-24-controls ph-glass-24-controls ph-glass-23-queue
-ph-door-small-choice ph-door-small-start ph-door-small-code ph-door-small-proxy ph-glass-32-small-settings ph-spotify-32-small-settings ph-spotify-31-small-playlist ph-spotify-33-small-player ph-spotify-30-small-home
-ph-spotify-05-album ph-spotify-06-artist ph-spotify-07-results ph-spotify-09-show ph-spotify-11-listener ph-spotify-03-library ph-spotify-12-recents
-ph-glass-07-results ph-glass-08-liked ph-glass-09-show ph-glass-11-listener ph-glass-12-recents ph-glass-13-files ph-glass-15-error
-ph-spotify-16-settings-1 ph-spotify-16-settings-3 ph-glass-14-settings ph-spotify-25-devices ph-spotify-26-details ph-spotify-13-files

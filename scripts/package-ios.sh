@@ -177,5 +177,7 @@ fi
 IPA="$OUT/Rustify-${VERSION}-ios-arm64.ipa"
 (cd "$OUT" && zip -qry -9 "$IPA" Payload)
 rm -rf "$OUT/Payload"
+# iOS refuses to start a program without this bit.
+zipinfo "$IPA" | grep -q "^-rwx.*Rustify.app/Rustify\$" || { echo "error: the program in the IPA is not executable"; exit 1; }
 echo "Created:"
 ls -lh "$IPA"

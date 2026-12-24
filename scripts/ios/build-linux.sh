@@ -44,3 +44,6 @@ app=target/aarch64-apple-ios/release/Rustify
     llvm-nm -u -m "$app" | sed -n 's/.*external \(_[^ ]*\).*(from libSystem.*/\1/p' | sort | fmt -w 180
 } > "$work/uses.txt"
 cat "$work/uses.txt"
+# Tools that install the app replace this signature. Not all of them can add one.
+llvm-objdump --macho --private-headers "$app" > "$work/headers.txt"
+grep -q LC_CODE_SIGNATURE "$work/headers.txt" || { echo "error: the linker did not sign the program"; exit 1; }

@@ -101,7 +101,9 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
-        let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        // Only the frame statistics need it. Not worth a risk where nobody has tried it.
+        let wanted = if cfg!(target_os = "ios") { wgpu::Features::empty() } else { wgpu::Features::TIMESTAMP_QUERY };
+        let features = adapter.features() & wanted;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,

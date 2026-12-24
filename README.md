@@ -33,6 +33,8 @@
   <a href="LINUX.md">Linux notes</a>
   &nbsp;·&nbsp;
   <a href="MACOS.md">macOS notes</a>
+  &nbsp;·&nbsp;
+  <a href="IOS.md">iOS notes</a>
 </p>
 
 <p align="center">
@@ -237,6 +239,7 @@ Updates replace `Rustify.exe` in place and show a short list of changes once on 
 | Windows | `cargo build --locked --release --workspace`, then run `target\release\Rustify.exe`. Run `.\scripts\package-windows.ps1` to create both downloads in `dist\windows`. |
 | Linux | Build from source with `cargo build --release --workspace`; dependencies and run notes are in [LINUX.md](LINUX.md) |
 | macOS | The GitHub Actions workflow `.github/workflows/release.yml` builds universal `.app`/`.dmg`/`.zip` bundles; see [MACOS.md](MACOS.md) |
+| iOS and iPadOS 16+ | An unsigned IPA from `.github/workflows/ios.yml`, not tried on a device yet; see [IOS.md](IOS.md) |
 
 ## Building from source
 

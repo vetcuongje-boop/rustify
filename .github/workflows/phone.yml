@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: phone-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: never
@@ -73,22 +73,3 @@ jobs:
         with:
           name: phone-pictures
           path: target/ui-lab/shots
-
-  # Temporary: shows the pictures where artifacts cannot be opened.
-  send:
-    name: Send
-    needs: look
-    if: always()
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        sheet: [0, 1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: phone-pictures
-          path: shots
-      - run: python3 -m venv v && v/bin/pip -q install pillow==13.0.0
-      - run: v/bin/python .github/pictures.py ${{ matrix.sheet }} 0
-      - run: v/bin/python .github/pictures.py ${{ matrix.sheet }} 1

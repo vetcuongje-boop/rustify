@@ -902,7 +902,7 @@ impl Desk {
         page_title(ui, tr("Local files"));
         let folders = self.prefs.local_folders.clone();
         if folders.is_empty() && ts.is_empty() {
-            if state(ui, Icon::Folder, tr("No music folders yet"), tr("Add one or drop it here: MP3, M4A, AAC, FLAC, Ogg, WAV"), Some((tr("Add folder"), Icon::Plus))) {
+            if state(ui, Icon::Folder, tr("No music folders yet"), if MOBILE { tr("Put music into Rustify in the Files app") } else { tr("Add one or drop it here: MP3, M4A, AAC, FLAC, Ogg, WAV") }, Some((tr("Add folder"), Icon::Plus))) {
                 self.jobs.pick_folder()
             }
             return;
