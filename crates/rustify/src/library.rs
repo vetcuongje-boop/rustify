@@ -1222,7 +1222,7 @@ impl Desk {
         let fps_note = if self.extra.fps_custom > 0 {
             tf("Custom frame rate: {fps} fps. Above the display rate it follows the display.", &[("fps", &self.extra.fps_custom.to_string())])
         } else {
-            tr("Drag the slider for an exact frame rate from 10 to 144 fps.").to_owned()
+            tr("Drag the slider for an exact frame rate from 10 to 120 fps.").to_owned()
         };
         para(ui, &fps_note);
         if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {

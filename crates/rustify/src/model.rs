@@ -268,10 +268,10 @@ impl FpsLimit {
     }
 }
 /// The frame rate a custom limit may ask for. Below 10 the interface steps
-/// too hard to stay usable; above 144 no phone or display follows anyway, so
+/// too hard to stay usable; above 120 no phone display follows anyway, so
 /// a higher ask would only spin the event loop against the display refresh.
 pub const FPS_MIN: u16 = 10;
-pub const FPS_MAX: u16 = 144;
+pub const FPS_MAX: u16 = 120;
 /// Time between frames at `fps` frames per second, clamped to the range above.
 pub fn fps_interval(fps: u16) -> std::time::Duration {
     std::time::Duration::from_nanos(1_000_000_000 / u64::from(fps.clamp(FPS_MIN, FPS_MAX)))
@@ -475,7 +475,7 @@ pub struct Extras {
     pub zoom: i8,
     pub eco: bool,
     pub fps_limit: FpsLimit,
-    /// A frame rate picked on the custom slider, 10 to 144. 0 keeps the preset above.
+    /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
     #[serde(default)]
     pub fps_custom: u16,
     pub close_behavior: CloseBehavior,

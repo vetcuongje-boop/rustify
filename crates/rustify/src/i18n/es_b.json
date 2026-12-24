@@ -678,5 +678,6 @@
  "Custom frame rate": "Frecuencia de fotogramas personalizada",
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Frecuencia personalizada: {fps} fps. Por encima de la pantalla, sigue a la pantalla.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Arrastra el deslizador para una frecuencia exacta de 10 a 144 fps.",
- "{n} ms": "{n} ms"
+ "{n} ms": "{n} ms",
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Arrastra el deslizador para una frecuencia exacta de 10 a 120 fps."
 }

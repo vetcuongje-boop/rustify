@@ -678,5 +678,6 @@
  "Custom frame rate": "Tốc độ khung hình tùy chỉnh",
  "Custom frame rate: {fps} fps. Above the display rate it follows the display.": "Tốc độ khung hình tùy chỉnh: {fps} fps. Trên mức màn hình, nó theo màn hình.",
  "Drag the slider for an exact frame rate from 10 to 144 fps.": "Hãy kéo thanh trượt để đặt tốc độ khung hình chính xác từ 10 đến 144 fps.",
- "{n} ms": "{n} ms"
+ "{n} ms": "{n} ms",
+ "Drag the slider for an exact frame rate from 10 to 120 fps.": "Hãy kéo thanh trượt để đặt tốc độ khung hình chính xác từ 10 đến 120 fps."
 }
