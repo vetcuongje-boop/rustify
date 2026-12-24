@@ -1262,8 +1262,20 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.redraw = true;
         }
         if self.redraw {
-            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced) {
-                let ready = self.last + dt;
+            // Producing frames faster than they cost saturates the main
+            // thread: rebuild, uploads and encode leave no room for touch
+            // events, which queues behind whole frames of stale work and
+            // shows up as input delay that grows with the frame rate. Pace
+            // production to twice the measured frame cost, so a setting
+            // above what the machine sustains behaves like a low cap
+            // instead. On a fast machine the cost is a few milliseconds
+            // and the display still paces.
+            let cost = self.info.ui_ms + self.info.upload_ms + self.info.acquire_ms + self.info.encode_ms;
+            let pace = frame_interval(self.app.frame_limit(), self.paced)
+                .unwrap_or_default()
+                .max(Duration::from_secs_f32((cost * 0.002).max(0.0)));
+            if !pace.is_zero() {
+                let ready = self.last + pace;
                 if now < ready {
                     el.set_control_flow(ControlFlow::WaitUntil(ready));
                     return;
