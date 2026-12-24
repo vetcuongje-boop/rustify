@@ -1409,7 +1409,7 @@ impl Renderer {
                 // it needs to know the scene's visible size.
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Buffer(self.globals.as_entire_binding()),
+                    resource: self.globals.as_entire_binding(),
                 },
             ],
         })
