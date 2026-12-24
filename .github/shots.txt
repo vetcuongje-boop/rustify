@@ -1,0 +1,5 @@
+ph-glass-01-home ph-glass-04-playlist ph-glass-21-player ph-glass-03-library
+
+ph-spotify-01-home ph-spotify-04-playlist ph-spotify-21-player ph-spotify-14-settings
+
+ph-door-choice ph-door-start ph-door-code ph-door-proxy

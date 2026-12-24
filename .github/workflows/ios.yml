@@ -59,3 +59,42 @@ jobs:
       - name: Report errors
         if: failure()
         run: python3 .github/report.py check.log shared
+
+  look:
+    name: Pictures of the phone layout
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libasound2-dev libssl-dev \
+            libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev \
+            libzstd-dev zlib1g-dev \
+            mesa-vulkan-drivers librsvg2-bin imagemagick ffmpeg fonts-noto-core
+          # The walks run in a namespace without a network.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cargo fetch --locked
+      - name: Walk through the app
+        run: |
+          set -o pipefail
+          scripts/ui-lab.sh walk phone 2>&1 | tee look.log
+      - name: Report errors
+        if: failure()
+        run: python3 .github/report.py look.log look
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-pictures
+          path: target/ui-lab/shots
+      - name: Send pictures 1
+        if: always()
+        run: python3 .github/pictures.py 0
+      - name: Send pictures 2
+        if: always()
+        run: python3 .github/pictures.py 1
+      - name: Send pictures 3
+        if: always()
+        run: python3 .github/pictures.py 2

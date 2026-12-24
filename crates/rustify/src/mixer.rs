@@ -564,7 +564,9 @@ impl Desk {
         self.mixer.editor.is_some()
     }
     pub fn mix_editor(&mut self, ctx: &mut Context) {
-        if css::spotify() {
+        // The panel of the Spotify version is wider than a phone, so there this one serves both.
+        let phone = self.v.phone;
+        if css::spotify() && !phone {
             return;
         }
         let Some(mut e) = self.mixer.editor.take() else { return };
@@ -581,17 +583,25 @@ impl Desk {
             ctx.request_repaint()
         }
         let screen = ctx.screen;
-        let area = Rect::from_center_size(screen.center(), vec2((screen.width() - 48.).min(720.), (screen.height() - 32.).min(560.)));
+        let (safe, side) = (ctx.safe, if phone { 16. } else { 48. });
+        let area = Rect::from_center_size(safe.center(), vec2((safe.width() - side).min(720.), (safe.height() - 32.).min(560.)));
         let scrim = ctx.layer(Id::new("mix-scrim"), Order::Modal);
         ctx.interact(Id::new("mix-block"), screen, screen, scrim, Sense::Click);
         ctx.painter(scrim, screen).fill(screen, 0., Color::black(0.5 * t));
         let mut close = e.closing.is_none() && (ctx.pressed_outside(area) || ctx.input.take_key(Key::Escape));
         ctx.clear_focus_list();
-        Panel::new("mix-editor", area.scale_from_center(0.96 + 0.04 * t, 0.96 + 0.04 * t)).presence(t).order(Order::Popup).padding(24.).corner(26.).show(ctx, |ui| {
+        Panel::new("mix-editor", area.scale_from_center(0.96 + 0.04 * t, 0.96 + 0.04 * t)).presence(t).order(Order::Popup).padding(if phone { 16. } else { 24. }).corner(26.).show(ctx, |ui| {
             ui.opacity = t;
             ui.enabled = e.closing.is_none();
             ui.spacing = 0.;
-            close |= self.transition(ui, &mut e)
+            if phone {
+                ScrollArea::new().id("mix-editor-scroll").fade(0., 16.).show(ui, |ui| {
+                    ui.spacing = 0.;
+                    close |= self.transition(ui, &mut e)
+                });
+            } else {
+                close |= self.transition(ui, &mut e)
+            }
         });
         if close && e.closing.is_none() {
             self.player.send(PlayerCommand::StopMixPreview);
@@ -631,16 +641,13 @@ impl Desk {
         ui.space(4.);
         let shown = transition_name(e.draft.as_ref());
         let choices: Vec<(&'static str, Option<Preset>)> = std::iter::once(("Auto", None)).chain(Preset::ALL.into_iter().map(|p| (p.label(), Some(p)))).collect();
-        for chunk in choices.chunks(6) {
-            let line = row(ui, 34.);
-            let mut x = 0.;
-            for (name, preset) in chunk.iter() {
-                let label = tr(name);
-                let w = ui.ctx.measure(label, 13., Weight::Semibold).x + 28.;
-                if chip(ui, ("glass-preset", *name), sub(line, x, 0., w, 32.), label, 13., shown == *name) {
-                    e.draft = preset.map(|p| p.transition());
-                }
-                x += w + 6.;
+        let widths: Vec<f32> = choices.iter().map(|c| ui.ctx.measure(tr(c.0), 13., Weight::Semibold).x + 28.).collect();
+        let at = flow(&widths, 6., ui.available_width());
+        let lines = row(ui, 34. + 38. * at.last().map_or(0, |p| p.1) as f32);
+        for (n, (name, preset)) in choices.iter().enumerate() {
+            let b = sub(lines, at[n].0, at[n].1 as f32 * 38., widths[n], 32.);
+            if chip(ui, ("glass-preset", *name), b, tr(name), 13., shown == *name) {
+                e.draft = preset.map(|p| p.transition());
             }
         }
         ui.space(10.);
@@ -722,7 +729,7 @@ impl Desk {
     /// One song around the transition: its waveform, beats and loudness. Returns how many beats it
     /// was dragged by.
     fn lane(&mut self, ui: &mut Ui, a: Rect, which: usize, song: &Track, blend: &Blend) -> i16 {
-        let info = 168.;
+        let info = if self.v.phone { 116. } else { 168. };
         self.cover(ui, sub(a, 0., 12., 48., 48.), &song.art, false, Icon::Music);
         text(ui, sub(a, 58., 12., info - 66., 22.), &song.title, 14., Weight::Semibold, WHITE);
         let tempo = self.tempo(&song.uri).cloned();

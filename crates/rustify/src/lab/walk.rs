@@ -5,7 +5,7 @@
 use super::*;
 use rustify_player::{EqBlend, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
-use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Modifiers}};
+use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Modifiers, TouchPhase}};
 
 const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
@@ -1813,4 +1813,209 @@ async fn mix_editor_visuals() {
     w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
     w.desk().extra.mix_effects = false;
     w.desk().extra.mixes.remove("spotify:playlist:m_road");
+}
+
+/// A phone in the hand: the camera and the system bars take their space, and a finger does the rest.
+struct Phone(Walk);
+impl Phone {
+    async fn new(size: (u32, u32), insets: [f32; 4], skin: Skin) -> Self {
+        let mut w = Walk::new(size).await;
+        w.host.set_insets(insets);
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.play("water", 1, 74_000, true).await;
+        Self(w)
+    }
+    fn finger(&mut self, phase: TouchPhase, at: Vec2) {
+        self.0.events(&[E::Touch { id: 1, phase, at }]);
+    }
+    async fn tap_at(&mut self, at: Vec2) {
+        self.finger(TouchPhase::Down, at);
+        self.0.frames(4);
+        self.finger(TouchPhase::Up, at);
+        self.0.wait().await;
+    }
+    async fn tap(&mut self, label: &str) {
+        let at = self.0.find(label).unwrap_or_else(|| panic!("no widget named {label:?}"));
+        self.tap_at(at).await;
+    }
+    async fn drag(&mut self, from: Vec2, to: Vec2) {
+        self.finger(TouchPhase::Down, from);
+        for n in 1..=12 {
+            self.finger(TouchPhase::Move, from + (to - from) * (n as f32 / 12.));
+        }
+        // It rests before it is lifted, so nothing goes on by itself.
+        self.0.frames(12);
+        self.finger(TouchPhase::Up, to);
+        self.0.wait().await;
+    }
+    /// Saves a picture, and complains about controls that no finger can reach.
+    fn look(&mut self, name: &str) {
+        self.0.save(name);
+        let screen = self.0.host.ctx.screen;
+        let nodes = self.0.host.ctx.access_nodes();
+        let cut: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.role.clickable() && n.rect.width() < screen.width() && n.rect.left() < screen.right() - 1. && n.rect.right() > screen.right() + 1.)
+            .map(|n| (n.label.clone(), n.rect))
+            .collect();
+        println!("{name}: {} controls, cut off at the right: {cut:?}", nodes.len());
+        let mut ids = HashSet::new();
+        let twice = nodes.iter().find(|n| !ids.insert(n.id)).map(|n| n.label.clone());
+        assert!(twice.is_none(), "{name}: two widgets share the state of {twice:?}");
+        let nameless: Vec<_> = nodes.iter().filter(|n| n.role.clickable() && n.label.is_empty()).map(|n| n.rect).collect();
+        assert!(nameless.is_empty(), "{name}: controls without a name at {nameless:?}");
+    }
+}
+async fn phone(skin: Skin, tag: &str) {
+    let mut p = Phone::new((390, 844), [0., 47., 0., 34.], skin).await;
+    assert!(p.0.desk().v.phone);
+    let screen = p.0.host.ctx.screen;
+    p.0.go(Route::home()).await;
+    p.look(&format!("{tag}-01-home"));
+    // The page follows a finger, and a finger that scrolls opens nothing.
+    let middle = screen.center();
+    p.drag(middle, middle - vec2(0., 240.)).await;
+    assert!(p.0.desk().v.page_scroll > 150., "scrolled by {}", p.0.desk().v.page_scroll);
+    assert_eq!(p.0.desk().route, Route::home());
+    p.tap("Search").await;
+    assert!(matches!(p.0.desk().route, Route::Search(_)));
+    p.look(&format!("{tag}-02-search"));
+    p.tap("Library").await;
+    assert!(matches!(p.0.desk().route, Route::Library(_)));
+    p.look(&format!("{tag}-03-library"));
+    for (name, route) in [
+        ("04-playlist", list("m_road")),
+        ("05-album", Route::item("spotify:album:water")),
+        ("06-artist", Route::item("spotify:artist:juno")),
+        ("07-results", Route::Search("ода".into())),
+        ("08-liked", Route::item(LIKED)),
+        ("09-show", Route::item("spotify:show:pod_city")),
+        ("10-episode", Route::item("spotify:episode:pod_city0")),
+        ("11-listener", Route::User("spotify:user:loop".into())),
+        ("12-recents", Route::Recents(0)),
+        ("13-files", Route::Files),
+        ("14-settings", Route::Settings),
+        ("15-error", Route::item(BAD_OFFLINE)),
+    ] {
+        p.0.go(route).await;
+        p.look(&format!("{tag}-{name}"));
+    }
+    // From the left edge a finger goes back, as everywhere on a phone.
+    let edge = vec2(4., middle.y);
+    p.drag(edge, edge + vec2(160., 0.)).await;
+    assert_eq!(p.0.desk().route, Route::Settings, "back from the last page");
+    // The menu of a song: from its button, and by holding it.
+    p.0.go(Route::item("spotify:album:water")).await;
+    let dots = p.0.top("Song options");
+    p.tap_at(dots).await;
+    assert!(p.0.desk().v.menu.is_some());
+    p.look(&format!("{tag}-20-menu"));
+    p.tap_at(vec2(8., 60.)).await;
+    assert!(p.0.desk().v.menu.is_none(), "a tap next to the menu closes it");
+    let row = vec2(middle.x, dots.y);
+    p.finger(TouchPhase::Down, row);
+    p.0.frames(40);
+    p.finger(TouchPhase::Up, row);
+    p.0.wait().await;
+    assert!(p.0.desk().v.menu.is_some(), "holding a song opens its menu");
+    p.tap_at(vec2(8., 60.)).await;
+    // The player grows, and everything around it opens as a sheet.
+    p.tap("Expand player").await;
+    assert!(p.0.desk().v.expanded);
+    p.look(&format!("{tag}-21-player"));
+    p.tap("Lyrics").await;
+    p.look(&format!("{tag}-22-lyrics"));
+    p.tap("Queue").await;
+    assert!(p.0.desk().v.pane == Pane::Queue);
+    p.look(&format!("{tag}-23-queue"));
+    p.0.desk().v.pane = Pane::None;
+    p.tap("More controls").await;
+    p.look(&format!("{tag}-24-controls"));
+    p.tap_at(vec2(20., 120.)).await;
+    p.tap("Close player").await;
+    assert!(!p.0.desk().v.expanded);
+    for (name, pane) in [("25-devices", Pane::Connect), ("26-details", Pane::Details), ("27-output", Pane::AudioOutput)] {
+        p.0.desk().v.pane = pane;
+        p.0.wait().await;
+        p.look(&format!("{tag}-{name}"));
+    }
+    p.0.desk().v.pane = Pane::None;
+    // The keyboard covers the lower half. What is typed into stays in view.
+    p.0.go(Route::Search(String::new())).await;
+    p.0.desk().v.focus_search = true;
+    p.0.frames(2);
+    p.0.host.set_insets([0., 47., 0., 336.]);
+    p.0.wait().await;
+    p.look(&format!("{tag}-28-keyboard"));
+    let field = p.0.host.ctx.ime_area.expect("the field has the keyboard");
+    assert!(field.bottom() < screen.bottom() - 336.);
+    // And the smallest one that iOS 16 runs on.
+    let mut p = Phone::new((320, 568), [0., 20., 0., 0.], skin).await;
+    for (name, route) in [("30-small-home", Route::home()), ("31-small-playlist", list("m_road")), ("32-small-settings", Route::Settings)] {
+        p.0.go(route).await;
+        p.look(&format!("{tag}-{name}"));
+    }
+    p.tap("Expand player").await;
+    p.look(&format!("{tag}-33-small-player"));
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn phone_in_glass() {
+    phone(Skin::Glass, "ph-glass").await
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
+async fn phone_in_spotify() {
+    phone(Skin::Spotify, "ph-spotify").await
+}
+/// Everything before the first page: the choice of a version, and signing in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a GPU"]
+async fn phone_signs_in() {
+    struct Door(Rustify, bool);
+    impl App for Door {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            let glow = *self.0.glow.get_or_insert_with(|| glow(ctx));
+            background(ctx, glow, 0x8056fa);
+            if self.1 {
+                skin::choose(ctx);
+            } else {
+                self.0.login_screen(ctx)
+            }
+        }
+    }
+    for ((w, h), insets, tag) in [((390, 844), [0., 47., 0., 34.], ""), ((320, 568), [0., 20., 0., 0.], "-small")] {
+        let mut host = Headless::new(w, h, 1.).expect("a GPU");
+        host.ctx.theme.dark = true;
+        host.ctx.theme.accent = ACCENT;
+        host.ctx.theme.body_size = 15.;
+        host.set_insets(insets);
+        host.ctx.set_accessibility(true);
+        let mut app = Door(Rustify::new(None), true);
+        let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
+        for step in ["choice", "start", "code", "proxy"] {
+            app.1 = step == "choice";
+            match step {
+                "code" => {
+                    app.0.auth = Auth::Waiting {
+                        code: "WDJB-MJHT".into(),
+                        url: "https://spotify.com/pair?code=WDJB-MJHT".into(),
+                        base: "https://spotify.com/pair".into(),
+                        end: Instant::now() + Duration::from_secs(600),
+                    }
+                }
+                "proxy" => app.0.proxy = Some(proxy::Form::default()),
+                _ => {}
+            }
+            for _ in 0..60 {
+                host.step(&mut app, 1. / 60., &[]);
+            }
+            let image = image::RgbaImage::from_raw(w, h, host.pixels()).expect("a full frame");
+            image.save(out.join(format!("ph-door{tag}-{step}.png"))).expect("a writable folder");
+            let screen = host.ctx.screen;
+            for n in host.ctx.access_nodes().iter().filter(|n| n.role.clickable()) {
+                assert!(screen.contains(n.rect.min) && screen.contains(n.rect.max), "{step}{tag}: {:?} is out of reach at {:?}", n.label, n.rect);
+            }
+        }
+    }
 }
