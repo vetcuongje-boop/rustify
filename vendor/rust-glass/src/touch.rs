@@ -52,7 +52,7 @@ pub(crate) struct Touch {
     since: f64,
     /// What is scrolled, and on which axis.
     scrolls: Option<(usize, Id)>,
-    /// Recent movement: when, and how far.
+    /// Recent movement: when, and the finger's position along the scroll axis.
     moves: VecDeque<(f64, f32)>,
     speed: f32,
     last: f64,
@@ -89,12 +89,37 @@ impl Touch {
             _ => None,
         }
     }
+    /// Release speed along the scroll axis, from where the finger actually
+    /// was: displacement over the measured window. Summing per-event steps
+    /// instead made the result depend on how the platform batches touch
+    /// events into frames: when every sample carries the same frame
+    /// timestamp (as winit's batches do on iOS, especially while rendering
+    /// slowly) the steps still add up, but positions stay truthful either
+    /// way, and a single-batch flick falls back to its whole-gesture speed.
     fn measured(&self, now: f64) -> f32 {
-        let recent = self.moves.iter().filter(|m| now - m.0 <= MEASURED);
-        let (from, way) = recent.fold((now, 0.0), |(from, way), m| (m.0.min(from), way + m.1));
-        // The first movement took some time too, at least a frame.
-        let took = (now - from).max(1.0 / 60.0) as f32;
-        (way / took).clamp(-SPEED.1, SPEED.1)
+        let axis = self.scrolls.map(|(a, _)| a).unwrap_or(1);
+        let start = if axis == 0 { self.start.x } else { self.start.y };
+        let mut first: Option<(f64, f32)> = None;
+        let mut last: Option<(f64, f32)> = None;
+        for m in &self.moves {
+            if now - m.0 <= MEASURED {
+                if first.is_none() {
+                    first = Some(*m);
+                }
+                last = Some(*m);
+            }
+        }
+        let Some(last) = last else { return 0.0 };
+        let (t0, p0) = first.expect("last implies first");
+        let span = last.0 - t0;
+        let v = if span > 0.004 {
+            (last.1 - p0) / span as f32
+        } else {
+            // One batch carried the whole gesture: average over its duration.
+            let took = (now - self.since).max(1.0 / 60.0) as f32;
+            (last.1 - start) / took
+        };
+        v.clamp(-SPEED.1, SPEED.1)
     }
 }
 
@@ -207,7 +232,8 @@ impl Context {
                             // the flick too, or a quick swipe that lifts at
                             // once measures almost no speed and stops dead.
                             let step = if axis == 0 { by.x } else { by.y };
-                            self.touch.moves.push_back((time, step));
+                            let pos = if axis == 0 { at.x } else { at.y };
+                            self.touch.moves.push_back((time, pos));
                             out.push(Event::Scroll(along(axis, step)));
                         } else if pressed {
                             self.touch.mode = Mode::Drags;
@@ -221,7 +247,8 @@ impl Context {
                         let Some((axis, _)) = self.touch.scrolls else { return };
                         let by = if axis == 0 { by.x } else { by.y };
                         out.push(Event::Scroll(along(axis, by)));
-                        self.touch.moves.push_back((time, by));
+                        let pos = if axis == 0 { at.x } else { at.y };
+                        self.touch.moves.push_back((time, pos));
                         while self.touch.moves.front().is_some_and(|m| time - m.0 > MEASURED) {
                             self.touch.moves.pop_front();
                         }
