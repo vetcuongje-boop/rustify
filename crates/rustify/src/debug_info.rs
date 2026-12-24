@@ -93,7 +93,7 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
         ),
     );
     let limit = match extra.frame_interval() {
-        Some(d) => format!("{:.0} fps", 1000.0 / d.as_secs_f64()),
+        Some(d) => format!("{:.0} fps", 1.0 / d.as_secs_f64()),
         None => "adaptive".to_string(),
     };
     line("Frame limit", limit);

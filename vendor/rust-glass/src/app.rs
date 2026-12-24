@@ -1270,7 +1270,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }
             }
             live.window.request_redraw();
-            el.set_control_flow(ControlFlow::Wait);
+            // On iOS upstream winit turns request_redraw into setNeedsDisplay,
+            // and drawRect only runs when the run loop iterates. Sleeping in
+            // Wait, where no source wakes the loop between touches, starves
+            // animations for as long as the next deadline says: a fling got
+            // one frame per repaint deadline instead of one per vsync.
+            // Ticking while a redraw is owed keeps the loop turning over.
+            if cfg!(target_os = "ios") {
+                el.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(8)));
+            } else {
+                el.set_control_flow(ControlFlow::Wait);
+            }
             return;
         }
         // Nothing to draw, but measurements may still be on their way.
