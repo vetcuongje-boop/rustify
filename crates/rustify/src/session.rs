@@ -1625,11 +1625,11 @@ impl Desk {
         self.touch_library();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
-        ctx.quality = if self.extra.eco {
-            Quality::Low
-        } else {
-            Quality::Reduced
-        };
+        // Auto steps the glass down on large frames that take too long on
+        // this GPU and back up once there is room, instead of pinning every
+        // device to one middle step: an old phone stays smooth, a fast one
+        // keeps the full refraction.
+        ctx.quality = if self.extra.eco { Quality::Low } else { Quality::Auto };
         ctx.theme.reduce_motion = self.extra.reduce;
         for _ in 0..10 {
             let Ok(evt) = self.rx.try_recv() else { break };

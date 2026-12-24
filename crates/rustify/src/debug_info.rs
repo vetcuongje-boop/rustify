@@ -59,7 +59,12 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
         format!("{}x{}, {state}", w.inner_size().width, w.inner_size().height)
     })));
     line("App zoom", format!("{:.0}%, {:.2} pixels per point in effect", zoom(extra.zoom) * 100., ctx.pixels_per_point));
-    line("Last frame", format!("UI {}, encode {}, GPU {}", ms(frame.last.ui_ms), ms(frame.last.encode_ms), known(frame.last.gpu_ms.map(ms))));
+    let interval = if frame.interval_ms > 0.0 {
+        format!("{} ({:.0} fps)", ms(frame.interval_ms), 1000.0 / frame.interval_ms)
+    } else {
+        "unknown".to_string()
+    };
+    line("Last frame", format!("UI {}, encode {}, GPU {}, interval {}", ms(frame.last.ui_ms), ms(frame.last.encode_ms), known(frame.last.gpu_ms.map(ms)), interval));
     let backend = if audio.audio_backend.is_empty() { "nothing played yet" } else { audio.audio_backend };
     let device = if extra.output.is_some() { "chosen" } else { "default" };
     line("Audio", format!("{backend}, {device} device, quality {}", extra.audio_quality.label()));
