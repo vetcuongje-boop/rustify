@@ -3176,6 +3176,7 @@ dependencies = [
  "ring",
  "rust-glass",
  "rust_h264",
+ "rustify-audio",
  "rustify-core",
  "rustify-player",
  "serde",
