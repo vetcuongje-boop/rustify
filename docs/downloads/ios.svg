@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">
+  <!-- iPhone with a play badge, hand-drawn to match the platform tiles. -->
+  <defs>
+    <linearGradient id="tint" x2=".28" y2="1">
+      <stop stop-color="#55677f"/><stop offset="1" stop-color="#151b25"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".65"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="70" height="70" rx="19" fill="url(#tint)" stroke="#0c1830" stroke-opacity=".14"/>
+  <rect x="2" y="2" width="68" height="68" rx="18" fill="none" stroke="url(#edge)"/>
+  <rect x="26.5" y="9" width="19" height="54" rx="5" fill="#ffffff" fill-opacity=".08" stroke="#ffffff" stroke-width="3"/>
+  <rect x="32.5" y="14.5" width="7" height="2.8" rx="1.4" fill="#ffffff"/>
+  <rect x="31.5" y="56.5" width="9" height="2.4" rx="1.2" fill="#ffffff"/>
+  <circle cx="36" cy="38" r="8" fill="none" stroke="#ffffff" stroke-width="2.4"/>
+  <path d="M33.4 33.6 40.2 38l-6.8 4.4z" fill="#ffffff" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

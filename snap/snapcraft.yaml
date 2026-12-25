@@ -1,7 +1,7 @@
 name: rustify
 title: Rustify
 base: core24
-version: '0.1.8'
+version: '0.1.9'
 summary: Independent Spotify client with Liquid Glass UI
 description: |
   Rustify is an independent native Spotify client written in Rust with its

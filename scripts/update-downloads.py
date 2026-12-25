@@ -38,6 +38,9 @@ def refresh(readme, release, labels=("Setup", "Portable EXE")):
 
     files = re.findall(r'/releases/download/v[\d.]+/([^\s"]+)', block)
     missing = set(files) - assets
+    # The IPA is uploaded by the iOS workflow for the same tag and can
+    # land after this desktop refresh; a missing IPA is not an error.
+    missing = {name for name in missing if not name.endswith("-ios-arm64.ipa")}
     if missing or len(set(files)) < 9 or primary not in files:
         raise ValueError(f"Check README download links; missing assets: {sorted(missing)}")
     return readme[:start] + block + readme[end:]
