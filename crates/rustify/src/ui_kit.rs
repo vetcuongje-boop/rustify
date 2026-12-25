@@ -1028,7 +1028,8 @@ pub fn cells(ui: &mut Ui, n: usize, cols: usize, gap: Vec2, h: f32) -> Vec<(usiz
     let a = row(ui, (lines as f32 * (h + gap.y) - gap.y).max(0.));
     let w = (a.width() + gap.x) / cols as f32 - gap.x;
     let line = |y: f32| ((y - a.top()) / (h + gap.y)).max(0.);
-    let (first, last) = (line(ui.clip.top()).floor() as usize, line(ui.clip.bottom()).ceil() as usize);
+    let first = (line(ui.clip.top()).floor() as usize).saturating_sub(1);
+    let last = line(ui.clip.bottom()).ceil() as usize + 1;
     (first * cols..(last * cols).min(n))
         .map(|i| (i, sub(a, (i % cols) as f32 * (w + gap.x), (i / cols) as f32 * (h + gap.y), w, h)))
         .filter(|(_, b)| b.intersects(&ui.clip))

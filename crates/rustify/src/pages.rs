@@ -98,6 +98,7 @@ impl<'a> Head<'a> {
             Page::Album(a) => {
                 h.artists = &a.artists;
                 h.saves = Some(LibraryKind::Album);
+                h.download = Some(&a.uri);
                 h.rows.art = false;
                 h.facts = vec![a.year.clone(), count(a.tracks.len() as u64, "{count} song", "{count} songs"), long(a.total_ms)];
             }
@@ -654,7 +655,9 @@ impl Desk {
             let pill_w = ui.ctx.measure(&label, 14., Weight::Semibold).x + 51.;
             let words = !flat && a.width() >= x + pill_w + 48.;
             let icon_only = !words && a.width() >= x + 44. + 40. + 4.;
-            if words || icon_only {
+            // On a phone the words are the first thing to go; the download
+            // button itself always stays.
+            if words || icon_only || self.v.phone {
                 let w = if words { pill_w.max(96.) } else { side };
                 let pressed = if flat {
                     download_button(ui, "download", mid(x, side, side), state)

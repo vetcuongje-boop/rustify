@@ -356,6 +356,7 @@ impl Desk {
             Pane::Queue => tr("Queue").to_string(),
             Pane::Connect => tr("Devices").into(),
             Pane::AudioOutput => tr("Audio output").into(),
+            Pane::Equalizer => tr("Equalizer").into(),
             _ if self.audio.context_label.is_empty() => tr("Now playing").into(),
             _ => self.audio.context_label.clone(),
         };
@@ -370,6 +371,7 @@ impl Desk {
                 Pane::Queue => self.queue(ui),
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
+                Pane::Equalizer => self.equalizer(ui),
                 _ => self.now_playing_view(ui),
             }
         })

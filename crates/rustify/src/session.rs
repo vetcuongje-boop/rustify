@@ -240,11 +240,22 @@ impl Desk {
             AudioCache::default_dir().dir(),
             prefs.audio_cache_limit_mb.clamp(64, 16384) * 1024 * 1024,
         );
-        let mut downloads = OfflineManifest::load_default();
-        if downloads.prune_missing(&cache) {
-            let _ = downloads.save_default();
+        let downloads = OfflineManifest::load_default();
+        // Pruning checks every pinned file on disk and orphan cleanup scans
+        // the whole cache directory. Both can take a noticeable moment with
+        // a large offline library, and neither may stand between the launch
+        // and the first frame: run them on a side thread where they only
+        // rewrite the saved manifest, never the one this session serves.
+        {
+            let mut tidy = downloads.clone();
+            let tidy_cache = cache.clone();
+            std::thread::spawn(move || {
+                if tidy.prune_missing(&tidy_cache) {
+                    let _ = tidy.save_default();
+                }
+                tidy.cleanup_orphans(&tidy_cache);
+            });
         }
-        downloads.cleanup_orphans(&cache);
         let player = Player::spawn_with(s.clone(), cache);
         #[cfg(target_os = "ios")]
         player.follow_interruptions();
@@ -326,12 +337,10 @@ impl Desk {
         if d.extra.discord && !MOBILE && !cfg!(test) {
             d.presence = discord::spawn()
         }
-        for r in [
-            Route::home(),
-            Route::Profile,
-            Route::library(),
-            Route::item(LIKED),
-        ] {
+        // Home first; the library and Liked Songs follow because the
+        // hearts on the visible page read them. The profile loads lazily,
+        // the first time something actually shows it.
+        for r in [Route::home(), Route::library(), Route::item(LIKED)] {
             d.reload(r)
         }
         if restore_for_account(&d.prefs.last_account, &account)
@@ -376,6 +385,9 @@ impl Desk {
         self.jobs.history();
     }
     pub fn remember_history(&mut self, item: RecentItem) {
+        if self.extra.no_history {
+            return;
+        }
         if item.uri.is_empty() || local_files::is_local_uri(&item.uri) {
             return;
         }
@@ -1626,11 +1638,14 @@ impl Desk {
         self.touch_library();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
-        // Auto steps the glass down on large frames that take too long on
-        // this GPU and back up once there is room, instead of pinning every
-        // device to one middle step: an old phone stays smooth, a fast one
-        // keeps the full refraction.
-        ctx.quality = if self.extra.eco { Quality::Low } else { Quality::Auto };
+        // Quality is the listener's choice, never automatic: full quality
+        // by default, Low only in Energy saver or when the manual
+        // "Reduce quality" switch is on.
+        ctx.quality = if self.extra.eco || self.extra.reduce_quality {
+            Quality::Low
+        } else {
+            Quality::Full
+        };
         ctx.theme.reduce_motion = self.extra.reduce;
         for _ in 0..10 {
             let Ok(evt) = self.rx.try_recv() else { break };
@@ -1762,33 +1777,40 @@ impl Desk {
                             if !self.extra.playlist_covers.is_empty() {
                                 apply_playlist_covers(Arc::make_mut(&mut p), &self.extra.playlist_covers);
                             }
-                            let facets = if let Page::Home(h) = p.as_ref() {
-                                h.chips
-                                    .iter()
-                                    .filter(|c| !c.id.is_empty())
-                                    .map(|c| Route::Home(c.id.clone()))
-                                    .collect::<Vec<_>>()
-                            } else {
-                                Vec::new()
-                            };
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
+                            // Warm the opening tracks of a fresh list: the
+                            // first tap should start from the cache, not
+                            // from a cold network fetch.
+                            let warm: Vec<String> = match p.as_ref() {
+                                Page::List(l) => l
+                                    .tracks
+                                    .iter()
+                                    .filter(|t| t.playable && t.narration.is_none())
+                                    .take(6)
+                                    .map(|t| t.uri.clone())
+                                    .collect(),
+                                Page::Album(a) => a
+                                    .tracks
+                                    .iter()
+                                    .filter(|t| t.playable && t.narration.is_none())
+                                    .take(6)
+                                    .map(|t| t.uri.clone())
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
                             self.pages.insert(r, p);
+                            for uri in warm {
+                                self.player.prefetch(&uri);
+                            }
                             if any {
                                 self.v.found = Default::default()
                             }
                             if library {
                                 self.mark_played()
                             }
-                            for facet in facets {
-                                if facet != self.route
-                                    && !self.pages.contains_key(&facet)
-                                    && !self.loading.contains_key(&facet)
-                                    && !self.errors.contains_key(&facet)
-                                {
-                                    self.reload(facet);
-                                }
-                            }
+                            // Other home facets are not warmed up front:
+                            // each loads when its chip is first opened.
                         }
                         Err(e) => {
                             if self.v.edit_when_ready.as_deref() == Some(r.uri()) {

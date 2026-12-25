@@ -203,7 +203,20 @@ pub enum Pane {
     Lyrics,
     Connect,
     AudioOutput,
+    Equalizer,
     Details,
+}
+
+/// A finger travelling across the artwork: where it started, how far it
+/// has come, and when. Turns a swipe into a skip or a scrub.
+#[derive(Clone, Copy, Default)]
+pub struct ArtSwipe {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub at: f64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -497,6 +510,14 @@ pub struct Extras {
     /// Steps larger or smaller than usual, for [`zoom`].
     pub zoom: i8,
     pub eco: bool,
+    /// Manual "reduce quality": Low glass quality on demand instead of the
+    /// automatic step-down. Off keeps full quality.
+    #[serde(default)]
+    pub reduce_quality: bool,
+    /// Do not save what the listener plays into the local listening
+    /// history. Existing entries stay until removed.
+    #[serde(default)]
+    pub no_history: bool,
     pub fps_limit: FpsLimit,
     /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
     #[serde(default)]
@@ -653,6 +674,10 @@ pub struct View {
     pub mini_artwork: mini::MiniArtwork,
     pub mini_lyrics: mini::MiniLyricsCache,
     pub recent_start: Option<(String, f64)>,
+    /// Track URIs already warmed by the visible-rows prefetch, and the list
+    /// they belong to. Cleared when the list changes.
+    pub prefetched: std::collections::HashSet<String>,
+    pub prefetch_route: String,
     pub past: Vec<Route>,
     pub forward: Vec<Route>,
     pub entered: f64,

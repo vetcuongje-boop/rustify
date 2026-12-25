@@ -551,6 +551,11 @@ impl App for Rustify {
         }
     }
     fn left(&mut self) {
+        // The app is leaving the screen: give in-flight loads a short
+        // leased stretch of background time to land before iOS freezes the
+        // process (playing audio keeps it alive on its own).
+        #[cfg(target_os = "ios")]
+        rustify_audio::session::background_lease();
         if let Some(d) = self.desk.as_mut() {
             d.save()
         }

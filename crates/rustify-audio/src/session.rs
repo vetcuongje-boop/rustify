@@ -46,6 +46,29 @@ pub fn output_stopped() {
     STOPPED.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Asks the system for a short stretch of background time on iOS, so work
+/// that is already running (a download, a page load) can finish after the
+/// app leaves the screen instead of being cut off at once. The lease ends
+/// itself after 25 seconds; playing audio keeps the app alive far longer
+/// than that through the playback category.
+pub fn background_lease() {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        use objc2::runtime::AnyClass;
+        let Some(cls) = AnyClass::get(c"UIApplication") else { return };
+        let app: objc2::rc::Retained<AnyObject> = objc2::msg_send![cls, sharedApplication];
+        let task: usize = objc2::msg_send![app, beginBackgroundTaskWithExpirationHandler: std::ptr::null_mut::<objc2::runtime::AnyObject>()];
+        if task == 0 {
+            return;
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(25));
+            let app: objc2::rc::Retained<AnyObject> = objc2::msg_send![cls, sharedApplication];
+            let _: () = objc2::msg_send![app, endBackgroundTask: task];
+        });
+    }
+}
+
 /// Declares the app a music player. Call it before the first sound.
 pub fn prepare() {
     unsafe {

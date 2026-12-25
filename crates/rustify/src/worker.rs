@@ -543,20 +543,27 @@ async fn download_playlist_job(
         None => {
             let sp = SpClient::new(j.api.clone());
             let viewer = (!j.user.is_empty()).then_some(j.user.as_str());
-            let loaded = wait_or_cancel(
-                async {
-                    if uri == LIKED {
-                        load_liked_songs_for(&sp, &j.api, viewer).await
-                    } else {
-                        load_playlist_for(&sp, &j.api, uri, viewer).await
-                    }
-                },
-                cancel,
-            )
-            .await;
+            let loaded: Option<Result<OfflinePlaylist, SpotifyError>> =
+                if uri.starts_with("spotify:album:") {
+                    let pf = Pathfinder::new(j.api.clone());
+                    wait_or_cancel(load_album(&pf, uri), cancel)
+                        .await
+                        .map(|r| r.map(|a| OfflinePlaylist::from_album(&a)))
+                } else {
+                    let fut = async {
+                        if uri == LIKED {
+                            load_liked_songs_for(&sp, &j.api, viewer).await
+                        } else {
+                            load_playlist_for(&sp, &j.api, uri, viewer).await
+                        }
+                    };
+                    wait_or_cancel(fut, cancel)
+                        .await
+                        .map(|r| r.map(|p| OfflinePlaylist::from(&p)))
+                };
             match loaded {
                 None => return DownloadOutcome::Cancelled,
-                Some(Ok(page)) => OfflinePlaylist::from(&page),
+                Some(Ok(p)) => p,
                 Some(Err(e)) => return DownloadOutcome::Failed(download_error(&e)),
             }
         }
@@ -575,28 +582,46 @@ async fn download_playlist_job(
         0,
         total,
     ));
-    let sp = SpClient::new(j.api.clone());
-    for (idx, track_uri) in uris.iter().enumerate() {
+    // Four tracks at a time: a whole playlist lands in about a quarter of
+    // the time of the old one-by-one march, without flooding the CDN.
+    let mut done = 0usize;
+    for chunk in uris.chunks(4) {
         if cancel.load(Ordering::Relaxed) {
             return DownloadOutcome::Cancelled;
         }
-        if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
-            match result {
-                None => return DownloadOutcome::Cancelled,
-                Some(Err(e)) => {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for track_uri in chunk {
+            if cache.is_pinned(track_uri) {
+                continue;
+            }
+            let sp = SpClient::new(j.api.clone());
+            let cache = cache.clone();
+            let track_uri = track_uri.clone();
+            handles.push(tokio::spawn(async move {
+                download_track(&sp, &cache, &track_uri).await
+            }));
+        }
+        for handle in handles {
+            match handle.await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
                     if cancel.load(Ordering::Relaxed) {
                         return DownloadOutcome::Cancelled;
                     }
                     return DownloadOutcome::Failed(download_error(&e));
                 }
-                Some(Ok(())) => {}
+                Err(e) => {
+                    return DownloadOutcome::Failed(download_error(&SpotifyError::Io(
+                        std::io::Error::other(e.to_string()),
+                    )))
+                }
             }
         }
+        done = (done + chunk.len()).min(total);
         j.send(Event::DownloadProgress(
             playlist.uri.clone(),
             playlist.title.clone(),
-            idx + 1,
+            done,
             total,
         ));
     }

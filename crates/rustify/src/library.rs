@@ -774,8 +774,26 @@ impl Desk {
         let step = h + if mix { mixer::GAP } else { 0. };
         let area = row(ui, step * n as f32);
         // Only rows in view are laid out, so three thousand cost the same as twenty.
-        let first = ((ui.clip.top() - area.top()) / step).floor().max(0.) as usize;
-        let last = (((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize).min(n);
+        // A few rows of slack on each side keep a fast fling from flashing gaps.
+        let first = (((ui.clip.top() - area.top()) / step).floor().max(0.) as usize).saturating_sub(3);
+        let last = ((((ui.clip.bottom() - area.top()) / step).ceil().max(0.) as usize) + 3).min(n);
+        // Load as the listener scrolls: the leading visible rows are warmed
+        // into the audio cache, a few at a time, never the whole list.
+        if self.v.prefetch_route != list.uri {
+            self.v.prefetch_route = list.uri.to_string();
+            self.v.prefetched.clear();
+        }
+        for i in first..last.min(first + 8) {
+            let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
+            if let Some(t) = ts.get(src) {
+                if !t.uri.is_empty()
+                    && t.narration.is_none()
+                    && self.v.prefetched.insert(t.uri.clone())
+                {
+                    self.player.prefetch(&t.uri);
+                }
+            }
+        }
         for i in first..last {
             let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
             let Some(t) = ts.get(src) else { continue };
@@ -790,6 +808,11 @@ impl Desk {
                 item_title(&t.uri, &t.title)
             };
             let (r, _) = hit(ui, id, b, name);
+            // Finger still down: the network head start begins now, not on
+            // the tap's release, so the song is already arriving at play.
+            if r.held && t.narration.is_none() {
+                self.player.prefetch(&t.uri);
+            }
             let menu_open = matches!(&self.v.menu, Some(Menu::Song(song, _)) if song.uri == t.uri);
             let inside = r.hovered || self.over(ui, b) || menu_open;
             let hover = ui.ctx.animate_bool(id.with("inside"), inside, Tuning::SNAP);
@@ -1252,6 +1275,14 @@ impl Desk {
         }
         if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
             self.extra.eco ^= true;
+            self.save()
+        }
+        if self.setting_switch(ui, tr("Reduce quality"), self.extra.reduce_quality) {
+            self.extra.reduce_quality ^= true;
+            self.save()
+        }
+        if self.setting_switch(ui, tr("Listening history"), !self.extra.no_history) {
+            self.extra.no_history ^= true;
             self.save()
         }
         if self.setting_switch(ui, tr("Reduce motion"), self.extra.reduce) {

@@ -2038,53 +2038,98 @@ pub async fn load_search_with_shows(pf: &Pathfinder, query: &str) -> Result<(Sea
 }
 
 pub async fn load_album(pf: &Pathfinder, uri: &str) -> Result<AlbumPage, SpotifyError> {
-    load_album_pages(uri, |offset| pf.get_album_page(uri, offset)).await
+    let pf = pf.clone();
+    let uri_owned = uri.to_string();
+    let fetch: std::sync::Arc<
+        dyn Fn(usize) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, SpotifyError>> + Send>>
+            + Send
+            + Sync,
+    > = std::sync::Arc::new(move |offset| {
+        let pf = pf.clone();
+        let uri = uri_owned.clone();
+        Box::pin(async move { pf.get_album_page(&uri, offset).await })
+    });
+    load_album_pages(uri, fetch).await
+}
+
+/// Fetches one album page by track offset; shared so pages can load in
+/// parallel.
+type AlbumFetch = std::sync::Arc<
+    dyn Fn(usize) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, SpotifyError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+fn album_item_count(v: &Value) -> usize {
+    v.pointer("/data/albumUnion/tracksV2/items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
 }
 
 /// Collects all pages of an album. The first one must load; if a later one
 /// fails, the error is returned rather than an album that looks complete.
-async fn load_album_pages<F>(
-    uri: &str,
-    fetch: impl Fn(usize) -> F,
-) -> Result<AlbumPage, SpotifyError>
-where
-    F: std::future::Future<Output = Result<Value, SpotifyError>>,
-{
-    let items = |v: &Value| {
-        v.pointer("/data/albumUnion/tracksV2/items")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len)
-    };
+async fn load_album_pages(uri: &str, fetch: AlbumFetch) -> Result<AlbumPage, SpotifyError> {
     // More tracks than any release has; only guards against a broken reply.
     const MAX_TRACKS: usize = 5000;
     // A reply can carry an error for one field next to a usable list.
-    let fetch = |offset| {
-        let reply = fetch(offset);
-        async move {
-            let reply = reply.await?;
-            if items(&reply) == 0 {
-                crate::pathfinder::ensure_no_errors(&reply)?;
+    let fetch_page = {
+        let fetch = fetch.clone();
+        move |offset: usize| {
+            let reply = fetch(offset);
+            async move {
+                let reply = reply.await?;
+                if album_item_count(&reply) == 0 {
+                    crate::pathfinder::ensure_no_errors(&reply)?;
+                }
+                Ok::<_, SpotifyError>(reply)
             }
-            Ok::<_, SpotifyError>(reply)
         }
     };
-    let first = fetch(0).await?;
+    let first = fetch_page(0).await?;
     let mut album = parse_album(&first, uri);
     let total = first
         .pointer("/data/albumUnion/tracksV2/totalCount")
         .and_then(Value::as_u64)
         .map(|n| n as usize);
     let page = crate::pathfinder::ALBUM_PAGE;
-    let mut last = items(&first);
+    let mut last = album_item_count(&first);
     let mut seen = last;
-    // Without a total, a full page means there may be another one.
-    while last > 0 && seen < MAX_TRACKS && total.map_or(last >= page, |total| seen < total) {
-        let reply = fetch(seen).await?;
-        last = items(&reply);
-        seen += last;
-        let mut next = parse_album(&reply, uri);
-        album.total_ms += next.total_ms;
-        album.tracks.append(&mut next.tracks);
+    // With a total, the remaining offsets are known up front: fetch them in
+    // parallel batches of eight instead of one page at a time. Without a
+    // total, a full page means there may be another one, so stay sequential.
+    if let Some(total) = total {
+        let mut offsets = Vec::new();
+        let mut at = seen;
+        while at < total.min(MAX_TRACKS) {
+            offsets.push(at);
+            at = at.saturating_add(page);
+        }
+        for chunk in offsets.chunks(8) {
+            let mut handles = Vec::with_capacity(chunk.len());
+            for &offset in chunk {
+                let fetch_page = fetch_page.clone();
+                handles.push(tokio::spawn(async move { fetch_page(offset).await }));
+            }
+            for handle in handles {
+                let reply = handle.await.map_err(|e| SpotifyError::Status {
+                    status: 0,
+                    body: format!("album page task: {e}"),
+                })??;
+                seen += album_item_count(&reply);
+                let mut next = parse_album(&reply, uri);
+                album.total_ms += next.total_ms;
+                album.tracks.append(&mut next.tracks);
+            }
+        }
+    } else {
+        while last > 0 && seen < MAX_TRACKS && last >= page {
+            let reply = fetch_page(seen).await?;
+            last = album_item_count(&reply);
+            seen += last;
+            let mut next = parse_album(&reply, uri);
+            album.total_ms += next.total_ms;
+            album.tracks.append(&mut next.tracks);
+        }
     }
     Ok(album)
 }

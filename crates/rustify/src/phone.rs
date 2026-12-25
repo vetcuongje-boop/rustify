@@ -35,11 +35,15 @@ impl Desk {
         // The keyboard takes half of the screen. The page needs the rest.
         let typing = s.bottom() - safe.bottom() > 120.;
 
-        let low = (s.bottom() - safe.bottom()) * 0.6;
-        let tall = PLAYER + TABS;
+        // A short screen is a phone lying sideways: the bars squeeze so
+        // the page keeps the height it has, instead of losing a quarter
+        // of it to chrome designed for standing up.
+        let compact = s.height() < 540.;
+        let (top_h, tall) = if compact { (44., 96.) } else { (TOP, PLAYER + TABS) };
+        let low = (s.bottom() - safe.bottom()) * 0.4;
         let bars = rect(8., s.bottom() - low.max(8.) - tall, s.width() - 16., tall);
         let end = if typing { safe.bottom() } else { bars.top() - 8. };
-        let page = Rect { min: vec2(SIDE, safe.top() + TOP), max: vec2(s.right() - SIDE, if flat { end } else { s.bottom() }) };
+        let page = Rect { min: vec2(SIDE, safe.top() + top_h), max: vec2(s.right() - SIDE, if flat { end } else { s.bottom() }) };
         let shown = (1. - expand * 2.).max(0.);
         if flat {
             self.content(ctx, page, shown, (8., 24.), (0., 0.), 1., 0.);
@@ -52,7 +56,7 @@ impl Desk {
         // The round button of the DJ lies above panels, so it leaves before one covers its place.
         let bare = expand < 0.3 && pane < 0.3;
         if expand < 0.999 {
-            self.phone_top(ctx, rect(0., safe.top(), s.width(), TOP), shown, bare);
+            self.phone_top(ctx, rect(0., safe.top(), s.width(), top_h), shown, bare);
             if !typing {
                 self.phone_bars(ctx, bars, 1. - expand)
             }
@@ -61,11 +65,12 @@ impl Desk {
             self.dj_button(rect(-99., -99., 32., 32.))
         }
         if expand > 0.001 {
-            if flat {
+            {
                 let song = self.audio.now_playing.clone();
                 let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color)));
                 let black = Color::hex(0);
-                ctx.background().gradient(s, 0., color.lerp(black, 0.35).fade(expand), color.lerp(black, 0.82).fade(expand), vec2(0., 1.));
+                let (lift, deep) = if flat { (0.35, 0.82) } else { (0.62, 0.92) };
+                ctx.background().gradient(s, 0., color.lerp(black, lift).fade(expand), color.lerp(black, deep).fade(expand), vec2(0., 1.));
             }
             self.stage(ctx, Rect { min: vec2(22., safe.top() + 4.), max: vec2(s.right() - 22., safe.bottom() - 4.) }, expand)
         }
@@ -135,8 +140,9 @@ impl Desk {
         })
     }
     fn phone_bars(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
-        let player = sub(a, 0., 0., a.width(), PLAYER);
-        let tabs = sub(a, 0., PLAYER, a.width(), TABS);
+        let player_h = if a.height() < PLAYER + TABS { 52. } else { PLAYER };
+        let player = sub(a, 0., 0., a.width(), player_h);
+        let tabs = sub(a, 0., player_h, a.width(), a.height() - player_h);
         if css::spotify() {
             let song = self.audio.now_playing.clone();
             let color = self.cover_color(song.as_ref().map(|t| (&t.art, t.color))).lerp(Color::hex(0x181818), 0.35);
@@ -159,7 +165,7 @@ impl Desk {
     /// What plays, in one line. A press on it opens the big player.
     fn phone_player(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
-        let (r, h) = hit(ui, "expand", sub(a, 0., 0., w - 100., PLAYER), tr("Expand player"));
+        let (r, h) = hit(ui, "expand", sub(a, 0., 0., w - 100., a.height()), tr("Expand player"));
         ui.painter().fill(a, 8., Color::white(0.05 * h));
         self.now_cover(ui, sub(a, 9., 9., 42., 42.));
         let song = self.audio.now_playing.clone();
@@ -178,10 +184,34 @@ impl Desk {
             self.skip(1)
         }
         let done = (self.audio.position_ms as f32 / self.audio.duration_ms.max(1) as f32).clamp(0., 1.);
-        let line = sub(a, 9., PLAYER - 2., w - 18., 2.);
+        let line = sub(a, 9., a.height() - 2., w - 18., 2.);
         ui.painter().fill(line, 1., Color::white(0.16));
         ui.painter().fill(sub(line, 0., 0., line.width() * done, 2.), 1., WHITE);
-        if r.clicked() {
+        // A flick across the mini player changes song; a tap still opens
+        // the big player.
+        let drag_id = ui.make_id("expand").with("swipe");
+        let drag = ui.interact(drag_id, sub(a, 0., 0., w - 100., a.height()), Sense::Drag);
+        let mut st: ArtSwipe = ui.ctx.get(drag_id);
+        if drag.pressed {
+            if let Some(p) = drag.pointer {
+                st = ArtSwipe { active: true, x: p.x, y: p.y, dx: 0., dy: 0., at: ui.ctx.time };
+            }
+        }
+        if drag.held {
+            if let Some(p) = drag.pointer {
+                st.dx = p.x - st.x;
+                st.dy = p.y - st.y;
+            }
+        }
+        let swiped = st.active && st.dx.abs() > 24.;
+        if drag.released && st.active {
+            if st.dx.abs() >= 64. && ui.ctx.time - st.at < 0.4 {
+                self.skip(if st.dx < 0. { 1 } else { -1 });
+            }
+            st.active = false;
+        }
+        ui.ctx.set(drag_id, st);
+        if r.clicked() && !swiped {
             self.expand_player()
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
@@ -199,8 +229,10 @@ impl Desk {
             let (r, h) = hit(ui, label, b, tr(label));
             let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
             let color = muted_color().lerp(text_color(), h.max(t));
-            ui.painter().icon(vec2(b.center().x, b.top() + 18.), 23., i, color);
-            center(ui, sub(b, 0., 32., w, 15.), tr(label), 11., Weight::Medium, color);
+            let squeeze = a.height() < 50.;
+            let (icon_y, icon_z, label_y, label_h) = if squeeze { (14., 20., 26., 14.) } else { (18., 23., 32., 15.) };
+            ui.painter().icon(vec2(b.center().x, b.top() + icon_y), icon_z, i, color);
+            center(ui, sub(b, 0., label_y, w, label_h), tr(label), 11., Weight::Medium, color);
             if !r.clicked() {
                 continue;
             }

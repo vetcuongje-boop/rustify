@@ -1149,7 +1149,7 @@ impl Engine {
         let prefetch_session = session.clone();
         std::thread::spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+                .worker_threads(4)
                 .enable_all()
                 .build()
             else {
@@ -1157,7 +1157,7 @@ impl Engine {
             };
             let _guard = rt.enter();
             let sp = SpClient::new(ApiClient::from_session(&prefetch_session));
-            let permits = Arc::new(tokio::sync::Semaphore::new(3));
+            let permits = Arc::new(tokio::sync::Semaphore::new(6));
             let handle = rt.handle().clone();
             while let Ok(job) = prefetch_rx.recv() {
                 let sp = sp.clone();
@@ -1449,12 +1449,14 @@ impl Engine {
         if !self.queue.auto_advance || self.queue.repeat == RepeatMode::Track {
             return;
         }
-        // Warm the next three tracks, not only the immediate one, so that
-        // skipping twice does not wait on the network again. Jobs that are
-        // already in flight or cached are skipped by the set and the cache.
+        // Warm the next five tracks, not only the immediate one, so that
+        // skipping around does not wait on the network again, and so the
+        // queue is already on disk when the app goes into the background.
+        // Jobs that are already in flight or cached are skipped by the set
+        // and the cache.
         let upcoming: Vec<_> = self
             .queue
-            .upcoming(4)
+            .upcoming(6)
             .into_iter()
             .map(|u| u.track)
             .filter(|t| t.narration.is_none())
@@ -1469,7 +1471,7 @@ impl Engine {
                         .map(|now| now.uri == t.uri)
                         .unwrap_or(false)
             })
-            .take(3)
+            .take(5)
             .collect();
         for next in upcoming {
             {
@@ -1519,7 +1521,9 @@ impl Engine {
             self.publish();
         }
         if let Some(player) = self.player.take() {
-            player.fade_out(Duration::from_millis(190));
+            // A manual change cuts now: the two-digit fade only keeps the
+            // switch from clicking, it must not delay the next song.
+            player.fade_out(Duration::from_millis(30));
         }
         self.end_blend();
     }
@@ -3086,6 +3090,7 @@ mod blends {
                 rustify_core::local_files::LocalFile {
                     uri: format!("spotify:local:x:x:{title}:3"), path, title: title.into(),
                     artist: String::new(), album: String::new(), duration_ms: 3000,
+                    format: "WAV".into(), bitrate_kbps: 0, size_bytes: 0, art: String::new(),
                 }
             }).into();
             rustify_core::local_files::save_registry(&files).unwrap();

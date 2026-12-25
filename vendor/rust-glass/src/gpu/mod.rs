@@ -1773,10 +1773,15 @@ impl Renderer {
                 }
             }
         }
+        let sharp = self.quality_step() >= 2;
         for p in &plan.passes {
             for u in &p.glass {
                 let g = &mut glasses[u.index as usize];
-                let Some(r) = self.half.then(|| interior(data, g, data.ppp)).flatten() else { continue };
+                let Some(r) = if sharp {
+                    None
+                } else {
+                    self.half.then(|| interior(data, g, data.ppp)).flatten()
+                } else { continue };
                 g.interior = [r.x0, r.y0, r.x1, r.y1];
                 half_shapes[u.index as usize] = plan.shapes.len() as u32;
                 plan.shapes.push(ShapeInst {

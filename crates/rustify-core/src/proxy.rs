@@ -21,7 +21,7 @@ const MAX_URL: usize = 65_000;
 /// A mistyped address often never answers, and systems give up only after minutes.
 /// Eight seconds is long enough on a bad network to succeed, short enough to
 /// retry on a connection that will never come up.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The fastest settings that stay polite: a deep idle pool so returning to a
 /// page does not pay a new TLS handshake to every host, keepalives so the
@@ -30,8 +30,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// flow-control window. Applied to every client, whatever the proxy mode.
 fn tuned(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     builder
+        .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .pool_max_idle_per_host(24)
-        .pool_idle_timeout(Duration::from_secs(120))
+        .pool_idle_timeout(Duration::from_secs(180))
         .connect_timeout(CONNECT_TIMEOUT)
         .tcp_keepalive(Duration::from_secs(60))
         .tcp_nodelay(true)
@@ -182,6 +183,16 @@ pub fn set(settings: ProxySettings) -> Result<(), SpotifyError> {
 /// Starts an HTTP client that uses the current proxy. The app builds all of its clients here.
 pub fn client_builder() -> reqwest::ClientBuilder {
     current().client_builder()
+}
+
+/// Builder for the "fast lane": same proxy and pooling, but a 45-second total
+/// timeout and a short 6-second connect timeout, for requests whose result is
+/// needed to render the page (covers, home, paging). A dead host fails fast
+/// instead of pinning a UI slot.
+pub fn fast_builder() -> reqwest::ClientBuilder {
+    client_builder()
+        .timeout(Duration::from_secs(45))
+        .connect_timeout(Duration::from_secs(6))
 }
 
 #[cfg(test)]

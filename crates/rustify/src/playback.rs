@@ -832,12 +832,24 @@ impl Desk {
                 self.v.pane = tabs[n]
             }
         } else {
-            text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
+            text(
+                ui,
+                sub(a, 4., 0., w, 36.),
+                match pane {
+                    Pane::Connect => tr("Devices"),
+                    Pane::Equalizer => tr("Equalizer"),
+                    _ => tr("Audio output"),
+                },
+                17.,
+                Weight::Bold,
+                WHITE,
+            )
         }
         if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
             self.v.pane = Pane::None
         }
         match pane {
+            Pane::Equalizer => self.equalizer(ui),
             Pane::Queue => self.queue(ui),
             Pane::Details => self.details(ui),
             Pane::Connect => self.connect_pane(ui),

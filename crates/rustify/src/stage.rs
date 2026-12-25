@@ -66,6 +66,13 @@ fn draw_connect_active(
     );
     ui.opacity = old;
 }
+/// Where a horizontal drag on the artwork lands: about 120 ms of song per
+/// point travelled, clamped to the track.
+fn scrub_target(position_ms: u64, duration_ms: u64, dx: f32) -> u64 {
+    let target = position_ms as i64 + (dx * 120.) as i64;
+    target.clamp(0, duration_ms as i64).max(0) as u64
+}
+
 impl Desk {
     pub fn skip(&mut self, step: i8) {
         self.v.stage.requested = step;
@@ -545,11 +552,60 @@ impl Desk {
             self.now_cover(ui, a)
         }
     }
-    /// The artwork of the big player: a press plays or pauses.
+    /// The artwork of the big player. A tap plays or pauses; a quick
+    /// flick left or right changes song; a slower drag scrubs, with the
+    /// landing time shown on the cover while it travels; a flick down
+    /// closes the player, like the chevron above it.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
         self.now_art(ui, a);
+        let drag_id = ui.make_id("art").with("swipe");
+        let drag = ui.interact(drag_id, a, Sense::Drag);
+        let mut st: ArtSwipe = ui.ctx.get(drag_id);
+        if drag.pressed {
+            if let Some(p) = drag.pointer {
+                st = ArtSwipe { active: true, x: p.x, y: p.y, dx: 0., dy: 0., at: ui.ctx.time };
+            }
+        }
+        if drag.held {
+            if let Some(p) = drag.pointer {
+                st.dx = p.x - st.x;
+                st.dy = p.y - st.y;
+            }
+            if st.active && st.dx.abs() > 4. {
+                ui.ctx.request_repaint();
+            }
+        }
+        if drag.held && st.active && st.dx.abs() > 26. {
+            let target = scrub_target(self.audio.position_ms, self.audio.duration_ms, st.dx);
+            let label = format_ms(target);
+            let w = ui.ctx.measure(&label, 16., Weight::Semibold).x + 48.;
+            let chip = Rect::from_center_size(a.center(), vec2(w, 38.));
+            let mut p = ui.painter();
+            p.fill(chip, Corner::Capsule, Color::black(0.55));
+            p.icon(
+                vec2(chip.left() + 17., chip.center().y),
+                16.,
+                if st.dx > 0. { Icon::SkipForward } else { Icon::SkipBack },
+                WHITE,
+            );
+            center(ui, sub(chip, 26., 0., w - 26., 38.), &label, 16., Weight::Semibold, WHITE);
+        }
+        let swiped = st.active && (st.dx.abs() > 26. || st.dy.abs() > 26.);
+        if drag.released && st.active {
+            let quick = ui.ctx.time - st.at < 0.45;
+            if st.dy > 110. && quick {
+                self.v.expanded = false;
+                self.v.fullscreen = false;
+            } else if st.dx.abs() >= 110. && quick {
+                self.skip(if st.dx < 0. { 1 } else { -1 });
+            } else if st.dx.abs() > 26. {
+                self.seek_active(scrub_target(self.audio.position_ms, self.audio.duration_ms, st.dx));
+            }
+            st.active = false;
+        }
+        ui.ctx.set(drag_id, st);
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
-        if r.clicked() {
+        if r.clicked() && !swiped {
             self.toggle()
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
@@ -602,8 +658,11 @@ impl Desk {
         }
         self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
+        self.volume(ui, sub(a, -6., y + 1., (w - 168.).min(170.), 34.));
         let words = self.v.stage.mode == 1;
+        if icon(ui, "stage-eq", sub(a, w - 144., y, 36., 36.), Icon::Sliders, tr("Equalizer"), self.v.pane == Pane::Equalizer) {
+            self.flip(Pane::Equalizer)
+        }
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })
         }
