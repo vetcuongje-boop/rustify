@@ -43,7 +43,9 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          cargo test --locked --workspace --no-run 2>&1 | grep -E "^error|^  -->|^note:" | head -30 | while IFS= read -r line; do echo "::error::${line}"; done || true
+          echo "::error::MARKER cargo=$(command -v cargo || echo missing)"
+          cargo test --locked --workspace --no-run 2>&1 | tee "$RUNNER_TEMP/t.log" | grep -E "^error" | head -30 | while IFS= read -r line; do echo "::error::${line}"; done || true
+          echo "::error::MARKER lines=$(wc -l < "$RUNNER_TEMP/t.log")"
       - name: Build release
         run: cargo build --locked --release --workspace
       - name: Check Apple Silicon target
