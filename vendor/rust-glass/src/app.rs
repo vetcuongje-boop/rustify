@@ -728,10 +728,14 @@ impl<A: App> Host<A> {
         let later = self.events.split_off(in_one_frame(&self.events));
         let mut events = std::mem::replace(&mut self.events, later);
         self.redraw |= !self.events.is_empty();
-        self.ctx.insets = insets(&live.window).map(|v| v / rppp);
+        self.ctx.insets = insets(&live.window).map(|v| v / scale as f32);
         #[cfg(target_os = "ios")]
         {
-            let covered = crate::ios::keyboard_height() * scale as f32 / rppp;
+            // The keyboard height is already in points; the window insets
+            // are physical pixels, so they divide by the scale factor,
+            // not by the (capped) render rate: dividing by rppp made
+            // every inset up to twice too deep on current phones.
+            let covered = crate::ios::keyboard_height();
             self.ctx.insets[3] = self.ctx.insets[3].max(covered);
         }
         // A new scale moves everything under a pointer that rests.

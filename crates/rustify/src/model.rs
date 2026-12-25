@@ -528,6 +528,10 @@ pub struct Extras {
     /// The bounce default has been handed out once (migration).
     #[serde(default)]
     pub bounce_init: bool,
+    /// Playback speed in percent (100 is normal). 0 in old files also
+    /// means normal, so no migration is needed.
+    #[serde(default)]
+    pub speed: u16,
     /// Which way up the phone is held, on a phone.
     #[serde(default)]
     pub orientation: Orientation,
@@ -625,6 +629,10 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
 impl Extras {
+    /// Playback speed in percent; 0 (old files) is normal speed.
+    pub fn speed_percent(&self) -> u16 {
+        if self.speed == 0 { 100 } else { self.speed }
+    }
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.

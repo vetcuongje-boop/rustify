@@ -181,10 +181,10 @@ fn pick_files_macos() -> Vec<String> {
 #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
 fn pick_files_linux() -> Vec<String> {
     use std::process::Command;
-    let zenity_filter = "--file-filter=Audio | *.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac".to_string();
+    let zenity_filter = "--file-filter=Audio | *.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac *.mp4 *.m4v *.zip".to_string();
     for (bin, args) in [
         ("zenity", vec!["--file-selection", "--multiple", "--separator=\n", zenity_filter.as_str()]),
-        ("kdialog", vec!["--getopenfilename", ".", "Audio (*.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac)"]),
+        ("kdialog", vec!["--getopenfilename", ".", "Audio (*.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac *.mp4 *.m4v *.zip)"]),
     ] {
         let Ok(out) = Command::new(bin).args(&args).output() else {
             continue;

@@ -27,6 +27,18 @@ pub struct Stage {
 }
 /// Name of a cover-bounce mode (see `Extras::bounce`), for the tool button
 /// tooltip and the toast shown when cycling.
+/// Label of a playback-speed percent, for the tempo chip and its toast.
+fn speed_label(pct: u16) -> &'static str {
+    match pct {
+        50 => "0.5×",
+        75 => "0.75×",
+        125 => "1.25×",
+        150 => "1.5×",
+        200 => "2×",
+        _ => "1×",
+    }
+}
+
 fn bounce_name(mode: u8) -> &'static str {
     match mode {
         1 => "Bounce: Music",
@@ -756,8 +768,23 @@ impl Desk {
         }
         self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 168.).min(170.), 34.));
+        self.volume(ui, sub(a, -6., y + 1., (w - 232.).clamp(48., 170.), 34.));
         let words = self.v.stage.mode == 1;
+        let speed_pct = self.extra.speed_percent();
+        if chip(ui, "stage-speed", sub(a, w - 226., y + 3., 42., 30.), speed_label(speed_pct), 13., speed_pct != 100) {
+            let next = match speed_pct {
+                50 => 75,
+                75 => 100,
+                100 => 125,
+                125 => 150,
+                150 => 200,
+                _ => 50,
+            };
+            self.extra.speed = next;
+            self.player.equalizer().set_speed(next as f32 / 100.);
+            self.save();
+            ui.ctx.toast(Some(Icon::Clock), format!("{}: {}", tr("Speed"), speed_label(next)));
+        }
         if icon(ui, "stage-bounce", sub(a, w - 180., y, 36., 36.), Icon::Wave, tr(bounce_name(self.extra.bounce)), self.extra.bounce != 0) {
             self.extra.bounce = (self.extra.bounce + 1) % 5;
             self.save();

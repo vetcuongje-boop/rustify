@@ -11,6 +11,7 @@ mod pulse;
 #[cfg(target_os = "ios")]
 pub mod session;
 mod spectrum;
+mod stretch;
 pub use spectrum::Spectrum;
 
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};

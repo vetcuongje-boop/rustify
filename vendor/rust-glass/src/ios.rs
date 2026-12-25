@@ -1,5 +1,9 @@
 //! What winit leaves out on iOS: a keyboard that composes, the clipboard and links.
 
+#[cfg(target_os = "ios")]
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
@@ -337,20 +341,20 @@ fn picker_class() -> &'static AnyClass {
     })
 }
 
-fn audio_types() -> Retained<AnyObject> {
+fn audio_types() -> Option<Retained<AnyObject>> {
     unsafe {
-        if let Some(cls) = AnyClass::get(c"UTType") {
-            let audio: Option<Retained<AnyObject>> = msg_send![cls, audio];
-            if let Some(audio) = audio {
-                let types: Option<Retained<AnyObject>> =
-                    msg_send![class!(NSArray), arrayWithObject: &*audio];
-                if let Some(types) = types {
-                    return types;
-                }
-            }
+        let cls = AnyClass::get(c"UTType")?;
+        let mut types: Option<Retained<AnyObject>> = None;
+        for id in ["public.audio", "public.mpeg-4", "public.zip-archive"] {
+            let name = NSString::from_str(id);
+            let t: Option<Retained<AnyObject>> = msg_send![cls, typeWithIdentifier: &*name];
+            let Some(t) = t else { continue };
+            types = Some(match types {
+                None => msg_send![class!(NSArray), arrayWithObject: &*t],
+                Some(list) => msg_send![&*list, arrayByAddingObject: &*t],
+            });
         }
-        let name = NSString::from_str("public.audio");
-        msg_send![class!(NSArray), arrayWithObject: &*name]
+        types
     }
 }
 
@@ -369,7 +373,10 @@ pub fn pick_audio_files() {
         }
         unsafe {
             let controller: &AnyObject = &*(raw as *const AnyObject);
-            let types = audio_types();
+            let Some(types) = audio_types() else {
+                picked_done(Vec::new());
+                return;
+            };
             let picker_obj: Allocated<AnyObject> =
                 msg_send![class!(UIDocumentPickerViewController), alloc];
             let picker: Option<Retained<AnyObject>> =
@@ -384,6 +391,20 @@ pub fn pick_audio_files() {
             PICKER.with(|p| {
                 *p.borrow_mut() = Some((picker.clone(), delegate));
             });
+            // Presenting from a controller outside the window hierarchy
+            // throws; with no window there is nothing to present on.
+            let view: Option<Retained<AnyObject>> = msg_send![controller, view];
+            let in_window = match &view {
+                Some(v) => {
+                    let w: Option<Retained<AnyObject>> = msg_send![&**v, window];
+                    w.is_some()
+                }
+                None => false,
+            };
+            if !in_window {
+                picked_done(Vec::new());
+                return;
+            }
             let () = msg_send![
                 controller,
                 presentViewController: &*picker,

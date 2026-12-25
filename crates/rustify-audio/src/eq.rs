@@ -154,6 +154,8 @@ pub struct EqShared {
     settings: Mutex<(EqConfig, f32)>,
     rate: AtomicU32,
     version: AtomicU64,
+    /// Playback speed (pitch-preserving tempo), as f32 bits.
+    speed: AtomicU32,
     pub(crate) tap: Tap,
 }
 impl Default for EqShared {
@@ -167,6 +169,7 @@ impl EqShared {
             settings: Mutex::new((EqConfig::default(), 0.)),
             rate: AtomicU32::new(48000),
             version: AtomicU64::new(1),
+            speed: AtomicU32::new(1.0f32.to_bits()),
             tap: Tap::default(),
         }
     }
@@ -188,6 +191,14 @@ impl EqShared {
     /// Post-EQ, pre-volume `(full, bass)` levels for the cover bounce.
     pub fn tap_levels(&self) -> (f32, f32) {
         self.tap.energies()
+    }
+    /// Playback speed with pitch preserved: 0.5 is half tempo, 2.0 double.
+    pub fn set_speed(&self, speed: f32) {
+        let speed = if speed.is_finite() { speed.clamp(0.25, 4.0) } else { 1.0 };
+        self.speed.store(speed.to_bits(), Ordering::Relaxed);
+    }
+    pub fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
     }
 }
 
@@ -344,6 +355,8 @@ pub(crate) struct EqRuntime {
     limit: f32,
     release: f32,
     capture: bool,
+    speed: f32,
+    stretch: crate::stretch::TimeStretch,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
     let echo_len = (fs * 0.30).ceil() as usize + 4;
@@ -391,6 +404,7 @@ impl EqRuntime {
         };
         let active_effect = wanted_effect;
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
+        let speed = shared.speed();
         let mut rt = Self {
             shared,
             version,
@@ -418,6 +432,8 @@ impl EqRuntime {
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
+            speed,
+            stretch: crate::stretch::TimeStretch::new(channels.max(1)),
         };
         rt.update();
         rt.update_fx_coeffs();
@@ -425,6 +441,11 @@ impl EqRuntime {
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
+        let speed = self.shared.speed();
+        if (speed - self.speed).abs() > 0.001 {
+            self.speed = speed;
+            self.stretch.reset(self.states.len().max(1), speed as f64);
+        }
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
@@ -634,6 +655,12 @@ impl EqRuntime {
         let mut peak = 0f32;
         for (c, x) in frame.iter_mut().enumerate() {
             *x = self.process(c, *x);
+        }
+        if self.speed != 1.0 {
+            self.stretch.push(frame);
+            if !self.stretch.pop(frame) {
+                frame.fill(0.0);
+            }
         }
         if self.capture {
             self.shared.tap.push(frame);
