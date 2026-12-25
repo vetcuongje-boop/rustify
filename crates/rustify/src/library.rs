@@ -802,7 +802,7 @@ impl Desk {
             let id = ui.make_id(("row", list.limit, i, &t.uri));
             let source = list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
             self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
-            let name = if t.title.is_empty() {
+            let name = if t.title.trim().is_empty() {
                 tr("Untitled")
             } else {
                 item_title(&t.uri, &t.title)
@@ -950,14 +950,26 @@ impl Desk {
         }
         ui.space(8.);
         let a = row(ui, 36.);
-        if pill(ui, "add", sub(a, 0., 0., 126., 36.), tr("Add folder"), Some(Icon::Plus), false) {
+        // Picked files are copied into the first folder and scanned, so they
+        // play with no network and there is no limit on how many there are.
+        if pill(ui, "add-files", sub(a, 0., 0., 112., 36.), tr("Add files"), Some(Icon::Plus), false) {
+            self.jobs.pick_files()
+        }
+        if pill(ui, "add", sub(a, 120., 0., 112., 36.), tr("Add folder"), Some(Icon::Plus), false) {
             self.jobs.pick_folder()
         }
-        if pill(ui, "rescan", sub(a, 134., 0., 118., 36.), if self.v.scanning { tr("Scanning…") } else { tr("Rescan") }, Some(Icon::Repeat), false) {
+        if pill(ui, "rescan", sub(a, 240., 0., 118., 36.), if self.v.scanning { tr("Scanning…") } else { tr("Rescan") }, Some(Icon::Repeat), false) {
             self.scan()
         }
-        let w = (a.width() - 268.).clamp(120., 320.);
-        self.v.editing |= ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+        if a.width() >= 480. {
+            let w = (a.width() - 366.).clamp(120., 320.);
+            self.v.editing |= ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+        } else {
+            ui.space(8.);
+            let b = row(ui, 36.);
+            let w = b.width().min(320.);
+            self.v.editing |= ui.in_rect("local-filter", sub(b, 0., 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+        }
         ui.space(12.);
         let q = self.v.local_filter.trim().to_lowercase();
         let filter: Vec<Track> = if q.is_empty() {

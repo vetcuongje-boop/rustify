@@ -24,6 +24,7 @@ pub enum Event {
     History(Option<Vec<RecentItem>>),
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),
+    PickedFiles(Vec<String>),
     Scanned(bool),
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
@@ -319,6 +320,75 @@ impl Jobs {
     pub fn pick_folder(&self) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Picked(native::pick_folder())));
+    }
+    pub fn pick_files(&self) {
+        #[cfg(target_os = "ios")]
+        {
+            // Presenting the picker must happen on the main thread, where
+            // press handling runs; the answer is collected on a worker.
+            rust_glass::pick_audio_files();
+            let j = self.clone();
+            tokio::task::spawn_blocking(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                if let Some(paths) = rust_glass::take_picked_files() {
+                    let _ = j.send(Event::PickedFiles(paths));
+                    break;
+                }
+            });
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let j = self.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = j.send(Event::PickedFiles(native::pick_files()));
+            });
+        }
+    }
+    /// Copies picked files into the destination folder, then rescans every
+    /// folder so the new songs show up in local files.
+    pub fn import_files(&self, srcs: Vec<String>, dest: String, dirs: Vec<String>) {
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let dest_dir = PathBuf::from(&dest);
+            let _ = std::fs::create_dir_all(&dest_dir);
+            for s in &srcs {
+                let src = PathBuf::from(s);
+                let Some(ext) = src.extension().and_then(|e| e.to_str()) else {
+                    continue;
+                };
+                if !["mp3", "flac", "ogg", "oga", "wav", "m4a", "aac"]
+                    .iter()
+                    .any(|x| ext.eq_ignore_ascii_case(x))
+                {
+                    continue;
+                }
+                let Some(name) = src.file_name() else { continue };
+                if src.parent() == Some(dest_dir.as_path()) {
+                    continue;
+                }
+                let mut target = dest_dir.join(name);
+                if target.exists() {
+                    let same = std::fs::metadata(&target).ok().map(|m| m.len())
+                        == std::fs::metadata(&src).ok().map(|m| m.len());
+                    if same {
+                        continue;
+                    }
+                    let stem = src.file_stem().and_then(|x| x.to_str()).unwrap_or("track");
+                    let mut n = 2;
+                    loop {
+                        let cand = dest_dir.join(format!("{stem} ({n}).{ext}"));
+                        if !cand.exists() {
+                            target = cand;
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+                let _ = std::fs::copy(&src, &target);
+            }
+            let paths: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+            let _ = j.send(Event::Scanned(local_files::scan_and_register(&paths).is_ok()));
+        });
     }
     pub fn cache(&self, clear: bool) {
         let j = self.clone();

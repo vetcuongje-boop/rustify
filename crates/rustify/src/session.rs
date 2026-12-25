@@ -1872,6 +1872,23 @@ impl Desk {
                 Event::Changed(result) => self.finish_change(ctx, result),
                 Event::Picked(Some(path)) => self.add_folder(path),
                 Event::Picked(None) => (),
+                Event::PickedFiles(paths) => {
+                    if !paths.is_empty() {
+                        if self.v.scanning {
+                            self.v.rescan = true;
+                        }
+                        if self.prefs.local_folders.is_empty() {
+                            let dir = crate::native::import_folder();
+                            let _ = std::fs::create_dir_all(&dir);
+                            self.prefs.local_folders.push(dir.to_string_lossy().into_owned());
+                            self.save();
+                        }
+                        let dest = self.prefs.local_folders[0].clone();
+                        self.v.scanning = true;
+                        let dirs = self.prefs.local_folders.clone();
+                        self.jobs.import_files(paths, dest, dirs);
+                    }
+                }
                 Event::Scanned(ok) => {
                     self.v.scanning = false;
                     if std::mem::take(&mut self.v.rescan) {

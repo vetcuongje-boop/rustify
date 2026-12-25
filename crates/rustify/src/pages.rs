@@ -1358,7 +1358,8 @@ impl Desk {
             let line = !flat || matches!(d.route, Route::Recents(_));
             let (x, y, weight) = (if flat { 76. } else { 72. }, if line { 10. } else { 21. }, if flat { Weight::Bold } else { Weight::Semibold });
             let w = w + 72. - x;
-            text(ui, sub(b, x, y, w, 22.), item_title(&c.uri, &c.title), if flat { 14. } else { 15. }, weight, if on { accent_color() } else { WHITE });
+            let title = item_title(&c.uri, &c.title);
+            text(ui, sub(b, x, y, w, 22.), if title.is_empty() { tr("Untitled") } else { title }, if flat { 14. } else { 15. }, weight, if on { accent_color() } else { WHITE });
             if line {
                 text(ui, sub(b, x, 33., w, 19.), &i18n::subtitle(&strip_html(&c.subtitle)), 13., Weight::Regular, MUTED)
             }
@@ -1420,9 +1421,7 @@ impl Desk {
                 let area = ui.allocate(vec2(content + bleed.0 + bleed.1, view.height()));
                 for (i, c) in cards.iter().enumerate() {
                     let b = sub(area, bleed.0 + i as f32 * (w + gap), pad, w, w + 46.);
-                    if b.intersects(&ui.clip) {
-                        self.tile(ui, i, b, c, self.card_target(c))
-                    }
+                    self.tile(ui, i, b, c, self.card_target(c))
                 }
             });
             let x = scroll_offset(ui, "strip").x;
@@ -1675,6 +1674,23 @@ impl Desk {
             let q = q.clone();
             self.extra.remember(&q);
             self.remember_history(recent_item_from_card(c));
+        }
+        if c.track.is_none() && rustify_core::local_files::is_local_uri(&c.uri) {
+            // A local song in Recents or search has no page to open; play it
+            // straight from the registry by its URI.
+            if self.current(&c.uri) {
+                self.toggle()
+            } else {
+                let t = Track {
+                    uri: c.uri.clone(),
+                    title: item_title(&c.uri, &c.title).to_string(),
+                    artist_names: c.subtitle.clone(),
+                    art: c.art.clone(),
+                    ..Track::default()
+                };
+                self.single(&t);
+            }
+            return;
         }
         if let Some(t) = &c.track {
             if self.current(&t.uri) {

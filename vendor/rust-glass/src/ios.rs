@@ -285,6 +285,120 @@ pub(crate) fn set_orientation(window: &Window, mode: u32) {
     }
 }
 
+/// Files chosen in the document picker, written by its delegate on the main
+/// thread and collected by a worker. A lock, not a thread-local: the two are
+/// different threads.
+static PICKED: std::sync::Mutex<Option<Vec<String>>> = const { std::sync::Mutex::new(None) };
+
+thread_local! {
+    /// The picker and its delegate, kept alive while the picker is up (the
+    /// delegate property does not retain).
+    static PICKER: RefCell<Option<(Retained<AnyObject>, Retained<AnyObject>)>> = const { RefCell::new(None) };
+}
+
+fn picked_done(paths: Vec<String>) {
+    if let Ok(mut slot) = PICKED.lock() {
+        *slot = Some(paths);
+    }
+    PICKER.with(|p| {
+        p.borrow_mut().take();
+    });
+}
+
+extern "C-unwind" fn picker_picked(_: &AnyObject, _: Sel, _: &AnyObject, urls: &AnyObject) {
+    let mut out = Vec::new();
+    unsafe {
+        let count: usize = msg_send![urls, count];
+        for i in 0..count {
+            let url: Option<Retained<AnyObject>> = msg_send![urls, objectAtIndex: i];
+            let Some(url) = url else { continue };
+            let path: Option<Retained<NSString>> = msg_send![&*url, path];
+            if let Some(path) = path {
+                out.push(path.to_string());
+            }
+        }
+    }
+    picked_done(out);
+}
+
+extern "C-unwind" fn picker_cancelled(_: &AnyObject, _: Sel, _: &AnyObject) {
+    picked_done(Vec::new());
+}
+
+fn picker_class() -> &'static AnyClass {
+    static CLASS: std::sync::OnceLock<&'static AnyClass> = std::sync::OnceLock::new();
+    CLASS.get_or_init(|| {
+        let mut class = ClassBuilder::new(c"RustGlassPicker", class!(NSObject)).expect("the class is made once");
+        unsafe {
+            class.add_method(sel!(documentPicker:didPickDocumentsAtURLs:), picker_picked as extern "C-unwind" fn(_, _, _, _));
+            class.add_method(sel!(documentPickerWasCancelled:), picker_cancelled as extern "C-unwind" fn(_, _, _));
+        }
+        class.register()
+    })
+}
+
+fn audio_types() -> Retained<AnyObject> {
+    unsafe {
+        if let Some(cls) = AnyClass::get(c"UTType") {
+            let audio: Option<Retained<AnyObject>> = msg_send![cls, audio];
+            if let Some(audio) = audio {
+                let types: Option<Retained<AnyObject>> =
+                    msg_send![class!(NSArray), arrayWithObject: &*audio];
+                if let Some(types) = types {
+                    return types;
+                }
+            }
+        }
+        let name = NSString::from_str("public.audio");
+        msg_send![class!(NSArray), arrayWithObject: &*name]
+    }
+}
+
+/// Shows the system document picker limited to audio, several files at a
+/// time, copied to a temporary folder the app then reads. The choice lands
+/// in `take_picked_files`; cancelling lands as an empty list. Main thread.
+pub fn pick_audio_files() {
+    if let Ok(mut slot) = PICKED.lock() {
+        *slot = None;
+    }
+    CONTROLLER.with(|c| {
+        let raw = c.get();
+        if raw == 0 {
+            picked_done(Vec::new());
+            return;
+        }
+        unsafe {
+            let controller: &AnyObject = &*(raw as *const AnyObject);
+            let types = audio_types();
+            let picker_obj: Allocated<AnyObject> =
+                msg_send![class!(UIDocumentPickerViewController), alloc];
+            let picker: Option<Retained<AnyObject>> =
+                msg_send![picker_obj, initForOpeningContentTypes: &*types, asCopy: true];
+            let Some(picker) = picker else {
+                picked_done(Vec::new());
+                return;
+            };
+            let delegate: Retained<AnyObject> = msg_send![picker_class(), new];
+            let () = msg_send![&*picker, setDelegate: &*delegate];
+            let () = msg_send![&*picker, setAllowsMultipleSelection: true];
+            PICKER.with(|p| {
+                *p.borrow_mut() = Some((picker.clone(), delegate));
+            });
+            let () = msg_send![
+                controller,
+                presentViewController: &*picker,
+                animated: true,
+                completion: NoBlock(std::ptr::null())
+            ];
+        }
+    });
+}
+
+/// The files from the last picker, once. `None` while it is still up.
+pub fn take_picked_files() -> Option<Vec<String>> {
+    PICKED.lock().ok().and_then(|mut slot| slot.take())
+}
+
 /// Shows the system share sheet for the package at `path`, so an installer
 /// app that registered for packages (TrollStore, eSign, SideStore) can open
 /// it. The controller is the one remembered from the window.

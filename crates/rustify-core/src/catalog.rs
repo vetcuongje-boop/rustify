@@ -1009,6 +1009,39 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 track: None,
             })
         }
+        "Station" => {
+            let uri = entity
+                .get("uri")
+                .and_then(|u| u.as_str())
+                .or_else(|| w.get("uri").and_then(|u| u.as_str()))
+                .unwrap_or("")
+                .to_string();
+            if uri.is_empty() {
+                return None;
+            }
+            let title = entity
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("Radio")
+                .to_string();
+            let mut art = image_set_any(entity.get("visuals").unwrap_or(&Value::Null));
+            if art.sources.is_empty() {
+                art = image_set_any(entity.get("visualIdentity").unwrap_or(&Value::Null));
+            }
+            if art.sources.is_empty() {
+                art = image_set_from_sources(entity.get("coverArt").unwrap_or(&Value::Null));
+            }
+            Some(Card {
+                uri,
+                kind: EntityKind::Playlist,
+                title,
+                subtitle: "Radio".into(),
+                art,
+                color: deep_color(entity),
+                round: false,
+                track: None,
+            })
+        }
         "UnknownType" => {
             let uri = w.get("uri").and_then(|u| u.as_str()).unwrap_or("");
             if uri == "spotify:user:@:collection" || uri == COLLECTION_TRACKS_URI {
@@ -1045,7 +1078,50 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 track: Some(track),
             })
         }
-        _ => None,
+        _ => {
+            // A shape nobody named yet (a station, a new wrapper): keep the
+            // card when something recognisable is there instead of dropping
+            // the whole shelf entry.
+            let uri = entity
+                .get("uri")
+                .and_then(|u| u.as_str())
+                .or_else(|| w.get("uri").and_then(|u| u.as_str()))
+                .unwrap_or("");
+            let title = entity
+                .get("name")
+                .and_then(|n| n.as_str())
+                .or_else(|| entity.pointer("/identityTrait/name").and_then(Value::as_str))
+                .or_else(|| entity.pointer("/titleTrait/name").and_then(Value::as_str))
+                .unwrap_or("");
+            if uri.is_empty() || title.is_empty() {
+                None
+            } else {
+                let kind = match uri.split(':').nth(1) {
+                    Some("track") => EntityKind::Track,
+                    Some("album") => EntityKind::Album,
+                    Some("artist") => EntityKind::Artist,
+                    Some("playlist") | Some("station") => EntityKind::Playlist,
+                    _ => EntityKind::Other,
+                };
+                let mut art = image_set_any(entity.get("visuals").unwrap_or(&Value::Null));
+                if art.sources.is_empty() {
+                    art = image_set_any(entity.get("visualIdentity").unwrap_or(&Value::Null));
+                }
+                if art.sources.is_empty() {
+                    art = image_set_from_sources(entity.get("coverArt").unwrap_or(&Value::Null));
+                }
+                Some(Card {
+                    uri: uri.into(),
+                    kind,
+                    title: title.into(),
+                    subtitle: String::new(),
+                    art,
+                    color: deep_color(entity),
+                    round: kind == EntityKind::Artist,
+                    track: None,
+                })
+            }
+        }
     }
 }
 
@@ -1195,12 +1271,16 @@ pub fn parse_home(v: &Value) -> HomeData {
                                 .and_then(Value::as_array)
                             {
                                 for entry in list {
-                                    if let Some(card) = parse_recent_entity(entry) {
+                                    if let Some(card) =
+                                        parse_recent_entity(entry).or_else(|| parse_card(entry))
+                                    {
                                         cards.push(card);
                                     }
                                 }
                             }
-                        } else if let Some(card) = parse_card(content) {
+                        } else if let Some(card) =
+                            parse_card(content).or_else(|| parse_recent_entity(content))
+                        {
                             cards.push(card);
                         }
                     }
@@ -3002,7 +3082,7 @@ pub async fn load_recents(
             .pointer("/entityTypeTrait/type")
             .and_then(|x| x.as_str())
             .unwrap_or("");
-        let kind = match etype {
+        let mut kind = match etype {
             "ENTITY_TYPE_TRACK" => EntityKind::Track,
             "ENTITY_TYPE_ALBUM" => EntityKind::Album,
             "ENTITY_TYPE_ARTIST" => EntityKind::Artist,
@@ -3010,12 +3090,12 @@ pub async fn load_recents(
             _ => EntityKind::Other,
         };
         let ident = data.get("identityTrait").unwrap_or(&Value::Null);
-        let title = ident
+        let mut title = ident
             .get("name")
             .and_then(|x| x.as_str())
             .unwrap_or("")
             .to_string();
-        let subtitle = ident
+        let mut subtitle = ident
             .pointer("/contributors/items")
             .and_then(|x| x.as_array())
             .map(|arr| {
@@ -3039,6 +3119,51 @@ pub async fn load_recents(
                 Some(format!("{year:04}-{month:02}-{day:02}"))
             })
             .unwrap_or_default();
+        // Some entries (typed wrappers, local plays, episodes) keep their
+        // name and type elsewhere: borrow the home parser's wider net, then
+        // the URI itself, whose local form carries artist and title.
+        if title.is_empty() || kind == EntityKind::Other {
+            if let Some(card) = parse_recent_entity(it) {
+                if title.is_empty() {
+                    title = card.title.clone();
+                }
+                if subtitle.is_empty() {
+                    let s = card
+                        .subtitle
+                        .strip_prefix("Track · ")
+                        .or_else(|| card.subtitle.strip_prefix("Album · "))
+                        .or_else(|| card.subtitle.strip_prefix("Playlist · "))
+                        .or_else(|| card.subtitle.strip_prefix("Episode · "))
+                        .unwrap_or(&card.subtitle);
+                    if !matches!(s, "Track" | "Album" | "Playlist" | "Episode" | "Artist" | "Collection") {
+                        subtitle = s.to_string();
+                    }
+                }
+                if kind == EntityKind::Other {
+                    kind = card.kind;
+                }
+            }
+        }
+        if kind == EntityKind::Other {
+            kind = match uri.split(':').nth(1) {
+                Some("track") => EntityKind::Track,
+                Some("album") => EntityKind::Album,
+                Some("artist") => EntityKind::Artist,
+                Some("playlist") | Some("station") => EntityKind::Playlist,
+                _ => EntityKind::Other,
+            };
+        }
+        if title.is_empty() {
+            if let Some(rest) = uri.strip_prefix("spotify:local:") {
+                let parts: Vec<&str> = rest.split(':').collect();
+                if parts.len() >= 4 {
+                    title = parts[2..parts.len() - 1].join(":");
+                    if subtitle.is_empty() && !parts[0].is_empty() {
+                        subtitle = parts[0].to_string();
+                    }
+                }
+            }
+        }
         items.push(RecentItem {
             uri,
             kind,

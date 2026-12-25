@@ -92,6 +92,109 @@ pub fn pick_image() -> Option<String> {
     None
 }
 
+/// Where picked music files are copied to before the scan registers them.
+#[cfg(target_os = "ios")]
+pub fn import_folder() -> std::path::PathBuf {
+    std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join("Documents")
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn import_folder() -> std::path::PathBuf {
+    rustify_core::user_data::data_dir().join("imported")
+}
+
+/// Audio files picked with the system dialog. Empty when cancelled. On iOS
+/// the picker is presented by the UI layer instead (see `worker::Jobs`).
+#[cfg(not(target_os = "ios"))]
+pub fn pick_files() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        return pick_files_windows();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return pick_files_macos();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        return pick_files_linux();
+    }
+}
+
+#[cfg(windows)]
+fn pick_files_windows() -> Vec<String> {
+    std::thread::spawn(|| unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let _apt = Apartment;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetOptions(FOS_ALLOWMULTILINGSELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .ok()?;
+        dialog.Show(None).ok()?;
+        let results: IShellItemArray = dialog.GetResults().ok()?;
+        let count = results.GetCount().ok()?;
+        let mut out = Vec::new();
+        for i in 0..count {
+            let item: IShellItem = results.GetItemAt(i).ok()?;
+            let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            if let Ok(text) = path.to_string() {
+                out.push(text);
+            }
+            CoTaskMemFree(Some(path.0.cast()));
+        }
+        if out.is_empty() { None } else { Some(out) }
+    })
+    .join()
+    .ok()
+    .flatten()
+    .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn pick_files_macos() -> Vec<String> {
+    use std::process::Command;
+    let prompt = crate::i18n::tr("Choose music files");
+    let script = format!("set files to choose file with prompt \"{prompt}\" with multiple selections allowed\nset out to \"\"\nrepeat with f in files\nset out to out & POSIX path of f & linefeed\nend repeat\nreturn out");
+    let Ok(out) = Command::new("osascript").args(["-e", script.as_str()]).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
+fn pick_files_linux() -> Vec<String> {
+    use std::process::Command;
+    let zenity_filter = "--file-filter=Audio | *.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac".to_string();
+    for (bin, args) in [
+        ("zenity", vec!["--file-selection", "--multiple", "--separator=\n", zenity_filter.as_str()]),
+        ("kdialog", vec!["--getopenfilename", ".", "Audio (*.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac)"]),
+    ] {
+        let Ok(out) = Command::new(bin).args(&args).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let paths: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !paths.is_empty() {
+            return paths;
+        }
+    }
+    Vec::new()
+}
+
 #[cfg(target_os = "macos")]
 pub fn pick_folder() -> Option<String> {
     use std::process::Command;

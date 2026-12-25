@@ -14,9 +14,11 @@ const TABS: f32 = 52.;
 /// How far from the left edge a finger has to come to go back.
 const SWIPE: f32 = 56.;
 
-/// Whether a window of this size gets the layout of a phone.
+/// Whether a window of this size gets the layout of a phone. The short
+/// side decides: a phone turned sideways is wider than 600 points, but it
+/// is still a phone, and the squeezed desktop layout only breaks there.
 pub fn fits(screen: Rect) -> bool {
-    (MOBILE || cfg!(feature = "lab")) && screen.width() < WIDEST
+    (MOBILE || cfg!(feature = "lab")) && screen.width().min(screen.height()) < WIDEST
 }
 
 impl Desk {

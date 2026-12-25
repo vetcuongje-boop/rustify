@@ -49,6 +49,8 @@ pub mod icon;
 pub mod input;
 #[cfg(target_os = "ios")]
 mod ios;
+#[cfg(target_os = "ios")]
+pub use ios::{pick_audio_files, take_picked_files};
 pub mod material;
 pub mod paint;
 pub mod text;
