@@ -57,14 +57,14 @@ pub fn background_lease() {
         use objc2::runtime::AnyClass;
         let Some(cls) = AnyClass::get(c"UIApplication") else { return };
         let app: objc2::rc::Retained<AnyObject> = objc2::msg_send![cls, sharedApplication];
-        let task: usize = objc2::msg_send![app, beginBackgroundTaskWithExpirationHandler: std::ptr::null_mut::<objc2::runtime::AnyObject>()];
+        let task: usize = objc2::msg_send![&*app, beginBackgroundTaskWithExpirationHandler: std::ptr::null_mut::<objc2::runtime::AnyObject>()];
         if task == 0 {
             return;
         }
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(25));
             let app: objc2::rc::Retained<AnyObject> = objc2::msg_send![cls, sharedApplication];
-            let _: () = objc2::msg_send![app, endBackgroundTask: task];
+            let _: () = objc2::msg_send![&*app, endBackgroundTask: task];
         });
     }
 }

@@ -300,7 +300,7 @@ pub fn probe_tags(path: &Path) -> (Option<String>, Option<String>, Option<String
 }
 
 fn clean_tag(s: String) -> Option<String> {
-    let s = s.trim_matches(|c| c == '\0' || c.is_whitespace()).to_string();
+    let s = s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
     (!s.is_empty()).then_some(s)
 }
 
