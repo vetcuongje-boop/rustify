@@ -129,7 +129,14 @@ fn pick_files_windows() -> Vec<String> {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         dialog
-            .SetOptions(FOS_ALLOWMULTILINGSELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .SetOptions(
+                FOS_FORCEFILESYSTEM
+                    | FOS_PATHMUSTEXIST
+                    // FOS_ALLOWMULTILINGSELECT: in windows 0.62 it lives in
+                    // the feature-gated Shell::Common module, outside the
+                    // Shell glob used here, so pass its bit (0x200) directly.
+                    | FILEOPENDIALOGOPTIONS(0x0000_0200),
+            )
             .ok()?;
         dialog.Show(None).ok()?;
         let results: IShellItemArray = dialog.GetResults().ok()?;
