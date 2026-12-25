@@ -43,7 +43,7 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          cargo test --locked --workspace --no-fail-fast 2>&1 | grep -E "FAILED|panicked|test result:" | head -30 | while IFS= read -r line; do echo "::error::${line}"; done || true
+          cargo test --locked --workspace --no-run 2>&1 | grep -E "^error|^  -->|^note:" | head -30 | while IFS= read -r line; do echo "::error::${line}"; done || true
       - name: Build release
         run: cargo build --locked --release --workspace
       - name: Check Apple Silicon target
