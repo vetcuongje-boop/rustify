@@ -14,11 +14,11 @@ const TABS: f32 = 52.;
 /// How far from the left edge a finger has to come to go back.
 const SWIPE: f32 = 56.;
 
-/// Whether a window of this size gets the layout of a phone. The short
-/// side decides: a phone turned sideways is wider than 600 points, but it
-/// is still a phone, and the squeezed desktop layout only breaks there.
+/// Whether a window gets the layout of a phone: a narrow one has no room
+/// for anything next to its page. A phone turned sideways is wide, so it
+/// keeps the window layout, the way it always did.
 pub fn fits(screen: Rect) -> bool {
-    (MOBILE || cfg!(feature = "lab")) && screen.width().min(screen.height()) < WIDEST
+    (MOBILE || cfg!(feature = "lab")) && screen.width() < WIDEST
 }
 
 impl Desk {
@@ -167,6 +167,37 @@ impl Desk {
     /// What plays, in one line. A press on it opens the big player.
     fn phone_player(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
+        // The drag is registered first and the tap hit after it, the same
+        // order the big player's cover uses: what registers later sits on
+        // top, so a drag registered last swallows the tap that should
+        // open the big player. A flick sideways changes song instead,
+        // and a quick swipe up opens the player too.
+        let drag_id = ui.make_id("expand").with("swipe");
+        let drag = ui.interact(drag_id, sub(a, 0., 0., w - 100., a.height()), Sense::Drag);
+        let mut st: ArtSwipe = ui.ctx.get(drag_id);
+        if drag.pressed {
+            if let Some(p) = drag.pointer {
+                st = ArtSwipe { active: true, x: p.x, y: p.y, dx: 0., dy: 0., at: ui.ctx.time };
+            }
+        }
+        if drag.held {
+            if let Some(p) = drag.pointer {
+                st.dx = p.x - st.x;
+                st.dy = p.y - st.y;
+            }
+        }
+        let swiped = st.active && st.dx.abs() > 24.;
+        let mut open = false;
+        if drag.released && st.active {
+            let quick = ui.ctx.time - st.at < 0.45;
+            if st.dx.abs() >= 64. && quick {
+                self.skip(if st.dx < 0. { 1 } else { -1 });
+            } else if quick && st.dy < -48. && st.dy.abs() >= st.dx.abs() {
+                open = true;
+            }
+            st.active = false;
+        }
+        ui.ctx.set(drag_id, st);
         let (r, h) = hit(ui, "expand", sub(a, 0., 0., w - 100., a.height()), tr("Expand player"));
         ui.painter().fill(a, 8., Color::white(0.05 * h));
         self.now_cover(ui, sub(a, 9., 9., 42., 42.));
@@ -189,31 +220,7 @@ impl Desk {
         let line = sub(a, 9., a.height() - 2., w - 18., 2.);
         ui.painter().fill(line, 1., Color::white(0.16));
         ui.painter().fill(sub(line, 0., 0., line.width() * done, 2.), 1., WHITE);
-        // A flick across the mini player changes song; a tap still opens
-        // the big player.
-        let drag_id = ui.make_id("expand").with("swipe");
-        let drag = ui.interact(drag_id, sub(a, 0., 0., w - 100., a.height()), Sense::Drag);
-        let mut st: ArtSwipe = ui.ctx.get(drag_id);
-        if drag.pressed {
-            if let Some(p) = drag.pointer {
-                st = ArtSwipe { active: true, x: p.x, y: p.y, dx: 0., dy: 0., at: ui.ctx.time };
-            }
-        }
-        if drag.held {
-            if let Some(p) = drag.pointer {
-                st.dx = p.x - st.x;
-                st.dy = p.y - st.y;
-            }
-        }
-        let swiped = st.active && st.dx.abs() > 24.;
-        if drag.released && st.active {
-            if st.dx.abs() >= 64. && ui.ctx.time - st.at < 0.4 {
-                self.skip(if st.dx < 0. { 1 } else { -1 });
-            }
-            st.active = false;
-        }
-        ui.ctx.set(drag_id, st);
-        if r.clicked() && !swiped {
+        if open || (r.clicked() && !swiped) {
             self.expand_player()
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)

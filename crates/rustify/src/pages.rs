@@ -286,7 +286,7 @@ impl Desk {
             }
             ScrollArea::new()
                 .id("page")
-                .height(ui.available_height())
+                .height(ui.available_height().max(60.))
                 .fade(fade.0, fade.1)
                 .insets(top_inset, insets.1)
                 .show(ui, |ui| {
