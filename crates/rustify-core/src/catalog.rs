@@ -2115,7 +2115,6 @@ async fn load_album_pages(uri: &str, fetch: AlbumFetch) -> Result<AlbumPage, Spo
                     status: 0,
                     body: format!("album page task: {e}"),
                 })??;
-                seen += album_item_count(&reply);
                 let mut next = parse_album(&reply, uri);
                 album.total_ms += next.total_ms;
                 album.tracks.append(&mut next.tracks);

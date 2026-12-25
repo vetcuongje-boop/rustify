@@ -2,7 +2,6 @@
 //! session persistence. Access/refresh tokens stay under `%LOCALAPPDATA%`,
 //! never in the repository or logs.
 
-use crate::client::SPOTIFY_USER_AGENT;
 use crate::error::SpotifyError;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
