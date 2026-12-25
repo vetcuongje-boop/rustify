@@ -185,6 +185,10 @@ impl EqShared {
     pub fn sample_rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
     }
+    /// Post-EQ, pre-volume `(full, bass)` levels for the cover bounce.
+    pub fn tap_levels(&self) -> (f32, f32) {
+        self.tap.energies()
+    }
 }
 
 #[derive(Default, Clone, Copy)]

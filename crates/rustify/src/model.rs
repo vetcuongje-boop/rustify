@@ -522,6 +522,12 @@ pub struct Extras {
     /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
     #[serde(default)]
     pub fps_custom: u16,
+    /// Cover bounce in the big player: 0 off, 1 music, 2 bass, 3 beat, 4 all.
+    #[serde(default)]
+    pub bounce: u8,
+    /// The bounce default has been handed out once (migration).
+    #[serde(default)]
+    pub bounce_init: bool,
     /// Which way up the phone is held, on a phone.
     #[serde(default)]
     pub orientation: Orientation,

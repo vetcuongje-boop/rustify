@@ -1270,7 +1270,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             // thread: rebuild, uploads and encode leave no room for touch
             // events, which queues behind whole frames of stale work and
             // shows up as input delay that grows with the frame rate. Pace
-            // production to twice the measured frame cost, so a setting
+            // production to 1.5x the measured frame cost, so a setting
             // above what the machine sustains behaves like a low cap
             // instead. On a fast machine the cost is a few milliseconds
             // and the display still paces.
@@ -1281,7 +1281,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             let cost = self.info.ui_ms + self.info.upload_ms + self.info.encode_ms;
             let pace = frame_interval(self.app.frame_limit(), self.paced)
                 .unwrap_or_default()
-                .max(Duration::from_secs_f32((cost * 0.002).max(0.0)));
+                .max(Duration::from_secs_f32((cost * 0.0015).max(0.0)));
             if !pace.is_zero() {
                 let ready = self.last + pace;
                 if now < ready {
