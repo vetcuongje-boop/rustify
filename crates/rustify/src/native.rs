@@ -133,11 +133,13 @@ fn pick_files_windows() -> Vec<String> {
             .ok()?;
         dialog.Show(None).ok()?;
         let results: IShellItemArray = dialog.GetResults().ok()?;
-        let count = results.GetCount().ok()?;
         let mut out = Vec::new();
-        for i in 0..count {
-            let item: IShellItem = results.GetItemAt(i).ok()?;
-            let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        // Past the last item the array answers with an error, which ends
+        // the walk without depending on a count call.
+        for i in 0..100_000u32 {
+            let Ok(item) = results.GetItemAt(i) else { break };
+            let item: IShellItem = item;
+            let Ok(path) = item.GetDisplayName(SIGDN_FILESYSPATH) else { continue };
             if let Ok(text) = path.to_string() {
                 out.push(text);
             }
