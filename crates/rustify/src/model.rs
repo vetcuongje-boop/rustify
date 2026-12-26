@@ -587,10 +587,11 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
-    /// Effect knob values by effect index, two per effect; 0 is untouched
-    /// and reads back as the knob's own default.
+    /// Effect knob values by effect index, three per effect; 0 is
+    /// untouched and reads back as the knob's own default. A vec so
+    /// older two-knob files still load (see `Extras::fx_value`).
     #[serde(default)]
-    pub eq_fx: [f32; 28],
+    pub eq_fx: Vec<f32>,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,

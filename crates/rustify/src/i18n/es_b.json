@@ -721,5 +721,21 @@
  "Ring-modulated mechanical voice": "Voz mecánica con modulación en anillo",
  "Worn vinyl warmth, wobble and gentle grit": "Calidez de vinilo gastado, deriva suave y grano delicado",
  "Stereo stretched wide, centre kept in place": "Estéreo ensanchado, el centro en su sitio",
- "Hide keyboard": "Ocultar teclado"
+ "Hide keyboard": "Ocultar teclado",
+ "Phaser": "Faseador",
+ "Distortion": "Distorsión",
+ "Tremolo": "Trémolo",
+ "Swell": "Oleaje",
+ "Drive": "Impulso",
+ "Stereo": "Estéreo",
+ "Crackle": "Crujido",
+ "Body": "Cuerpo",
+ "Side tone": "Tono lateral",
+ "Damping": "Amortiguación",
+ "Centre": "Centro",
+ "Trail": "Estela",
+ "Sweep": "Barrido",
+ "Swirling filtered copies sweeping through the sound": "Copias filtradas girando recorren el sonido",
+ "Hot saturated drive with a taming tone control": "Drive caliente saturado con tono suave",
+ "Pulsing volume that throbs with the beat": "Volumen pulsante al ritmo"
 }

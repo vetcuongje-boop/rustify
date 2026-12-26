@@ -225,17 +225,39 @@ impl Extras {
         let mut cfg = self.profile().curve.config(self.eq_enabled);
         cfg.effect = EqEffect::from_index(self.eq_effect as usize);
         let i = cfg.effect.index();
-        cfg.fx = [self.fx_value(i, 0), self.fx_value(i, 1)];
+        cfg.fx = [self.fx_value(i, 0), self.fx_value(i, 1), self.fx_value(i, 2)];
         cfg
     }
     /// A stored knob value, or its default while still untouched (0).
     fn fx_value(&self, effect: usize, k: usize) -> f32 {
-        let raw = self.eq_fx.get(effect * 2 + k).copied().unwrap_or(0.);
-        if raw == 0. || !raw.is_finite() {
-            EqEffect::from_index(effect).knobs()[k].3
-        } else {
-            raw
+        let knobs = EqEffect::from_index(effect).knobs();
+        let raw = self.eq_fx.get(effect * 3 + k).copied().unwrap_or(0.);
+        if raw != 0. && raw.is_finite() {
+            return raw;
         }
+        // Two-knob files from older versions: pairs at even offsets.
+        if self.eq_fx.len() == 28 {
+            let legacy = self.eq_fx.get(effect * 2 + k).copied().unwrap_or(0.);
+            if legacy != 0. && legacy.is_finite() {
+                return legacy;
+            }
+        }
+        knobs[k].3
+    }
+    /// Stores a knob value, migrating a legacy two-knob layout first.
+    fn fx_store(&mut self, effect: usize, k: usize, v: f32) {
+        if self.eq_fx.len() == 28 {
+            let old = std::mem::take(&mut self.eq_fx);
+            self.eq_fx = vec![0.; 51];
+            for e in 0..8 {
+                self.eq_fx[e * 3] = old[e * 2];
+                self.eq_fx[e * 3 + 1] = old[e * 2 + 1];
+            }
+        }
+        if self.eq_fx.len() < 51 {
+            self.eq_fx.resize(51, 0.);
+        }
+        self.eq_fx[effect * 3 + k] = v;
     }
     pub fn validate_eq(&mut self) {
         self.restore_profile(self.profile());
@@ -293,6 +315,7 @@ pub struct Editor {
     ignore_drag: Option<usize>,
     fx_last: Option<(usize, usize)>,
     fx_frozen: Option<(usize, usize)>,
+    knob_drag: Option<(usize, usize, f32, Vec2)>,
     manual: Option<f32>,
     redo: bool,
 }
@@ -312,6 +335,9 @@ fn effect_hint(e: EqEffect) -> &'static str {
         EqEffect::Robot => tr("Ring-modulated mechanical voice"),
         EqEffect::Vinyl => tr("Worn vinyl warmth, wobble and gentle grit"),
         EqEffect::Wide => tr("Stereo stretched wide, centre kept in place"),
+        EqEffect::Phaser => tr("Swirling filtered copies sweeping through the sound"),
+        EqEffect::Distortion => tr("Hot saturated drive with a taming tone control"),
+        EqEffect::Tremolo => tr("Pulsing volume that throbs with the beat"),
     }
 }
 fn signed(v: f32) -> String {
@@ -338,7 +364,7 @@ impl Desk {
         let trim = if narrow && manual { 38. } else { 0. };
         let fx_cols = ((w / 104.).floor() as usize).clamp(3, 6);
         let fx_rows = (EqEffect::ALL.len() + fx_cols - 1) / fx_cols;
-        let fx_extra = fx_rows as f32 * 36. + 68. - 36.;
+        let fx_extra = fx_rows as f32 * 36. + 96. - 36.;
         let card = ui.allocate(vec2(width, 446. + view + trim + fx_extra));
         if !card.intersects(&ui.clip) {
             return;
@@ -556,10 +582,8 @@ impl Desk {
         if fx != EqEffect::None {
             let ky = b.top() + fx_rows as f32 * 36. + 14.;
             held |= self.fx_knobs(ui, fx, ky);
-            text(ui, sub(b, 316., fx_rows as f32 * 36. + 20., (w - 316.).max(0.), 62.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
-        } else {
-            text(ui, sub(b, 60., fx_rows as f32 * 36. + 20., w - 60., 62.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
         }
+        text(ui, sub(b, 60., fx_rows as f32 * 36. + 86., w - 60., 24.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
 
         let profile_changed = before != self.extra.profile();
         if profile_changed || fx_before != self.extra.eq_fx {
@@ -584,9 +608,9 @@ impl Desk {
     fn fx_knobs(&mut self, ui: &mut Ui, fx: EqEffect, ky: f32) -> bool {
         let idx = fx.index();
         let mut held = false;
-        for k in 0..2 {
+        for k in 0..3 {
             let (label, min, max, dflt) = fx.knobs()[k];
-            let cx = 76. + k as f32 * 120.;
+            let cx = 64. + k as f32 * 104.;
             let id = ui.make_id(("eq-knob", idx, k));
             let hit = Rect::from_center_size(vec2(cx + 16., ky + 21.), vec2(72., 84.));
             let r = ui.interact(id, hit, Sense::Drag);
@@ -596,23 +620,37 @@ impl Desk {
                 let reset = r.double_clicked && self.v.eq.fx_last == Some((idx, k));
                 self.v.eq.fx_last = Some((idx, k));
                 if reset {
-                    self.extra.eq_fx[idx * 2 + k] = 0.;
+                    self.extra.fx_store(idx, k, 0.);
                     self.v.eq.fx_frozen = Some((idx, k));
                     v = dflt;
+                }
+                if let Some(p) = r.pointer {
+                    self.v.eq.knob_drag = Some((idx, k, v, p));
                 }
             }
             if !r.held && self.v.eq.fx_frozen == Some((idx, k)) {
                 self.v.eq.fx_frozen = None;
             }
+            if !r.held && self.v.eq.knob_drag.is_some_and(|(di, dk, _, _)| di == idx && dk == k) {
+                self.v.eq.knob_drag = None;
+            }
             if r.secondary_clicked {
-                self.extra.eq_fx[idx * 2 + k] = 0.;
+                self.extra.fx_store(idx, k, 0.);
                 v = dflt;
             } else if self.v.eq.fx_frozen == Some((idx, k)) {
                 v = dflt;
             } else if r.held || r.pressed {
-                if let Some(p) = r.pointer {
-                    let t = (1. - (p.y - hit.top()) / hit.height()).clamp(0., 1.);
-                    v = min + t * (max - min);
+                // Rotary feel by relative travel: grab anywhere on the
+                // knob and pull up (or right) to raise, down (or left)
+                // to lower; about 180px of travel for the whole range,
+                // and the value never jumps to wherever the finger lands.
+                if let Some((di, dk, start_v, start_p)) = self.v.eq.knob_drag {
+                    if di == idx && dk == k {
+                        if let Some(p) = r.pointer {
+                            let travel = (start_p.y - p.y) + (p.x - start_p.x) * 0.5;
+                            v = start_v + travel / 180. * (max - min);
+                        }
+                    }
                 }
             }
             if r.focused {
@@ -624,13 +662,13 @@ impl Desk {
                     v -= step;
                 }
                 if ui.ctx.input.take_key(Key::Delete) {
-                    self.extra.eq_fx[idx * 2 + k] = 0.;
+                    self.extra.fx_store(idx, k, 0.);
                     v = dflt;
                 }
             }
             v = v.clamp(min, max);
             if v != self.extra.fx_value(idx, k) {
-                self.extra.eq_fx[idx * 2 + k] = v;
+                self.extra.fx_store(idx, k, v);
             }
             if r.hovered || r.held {
                 ui.ctx.cursor = rust_glass::context::Cursor::Grab;
