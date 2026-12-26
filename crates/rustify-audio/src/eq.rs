@@ -877,7 +877,7 @@ impl EqRuntime {
                         dry * (1. - fc) + lp * fc
                     }
                     EqEffect::Tremolo => {
-                        let s = (phase + channel as f64 * std::f64::consts::PI * fc).sin() as f32;
+                        let s = (phase + channel as f64 * std::f64::consts::PI * fc as f64).sin() as f32;
                         dry * (1. - fb * (0.5 + 0.5 * s))
                     }
                 }

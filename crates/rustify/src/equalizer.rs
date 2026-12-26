@@ -249,7 +249,7 @@ impl Extras {
         if self.eq_fx.len() == 28 {
             let old = std::mem::take(&mut self.eq_fx);
             self.eq_fx = vec![0.; 51];
-            for e in 0..8 {
+            for e in 0..14 {
                 self.eq_fx[e * 3] = old[e * 2];
                 self.eq_fx[e * 3 + 1] = old[e * 2 + 1];
             }
