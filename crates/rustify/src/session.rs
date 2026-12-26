@@ -268,6 +268,7 @@ impl Desk {
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.equalizer().configure(extra.eq_config());
         player.equalizer().set_speed(extra.speed_percent() as f32 / 100.);
+        player.equalizer().set_speed_auto(extra.speed_auto);
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_blocked_artists(extra.blocked_artists.clone());

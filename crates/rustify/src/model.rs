@@ -532,6 +532,10 @@ pub struct Extras {
     /// means normal, so no migration is needed.
     #[serde(default)]
     pub speed: u16,
+    /// Auto tempo: the processor widens its stretch window away from
+    /// normal speed instead of applying the chosen tempo raw.
+    #[serde(default)]
+    pub speed_auto: bool,
     /// Which way up the phone is held, on a phone.
     #[serde(default)]
     pub orientation: Orientation,
@@ -583,6 +587,10 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
+    /// Effect knob values by effect index, two per effect; 0 is untouched
+    /// and reads back as the knob's own default.
+    #[serde(default)]
+    pub eq_fx: [f32; 28],
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,
@@ -800,6 +808,9 @@ pub struct View {
     pub rendering_old: bool,
     pub search_history_open: bool,
     pub search_rect: Rect,
+    /// Recent-searches panel as last drawn, for tap-outside dismissal.
+    pub recent_panel: Rect,
+    pub recent_shown: bool,
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,

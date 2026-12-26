@@ -736,6 +736,20 @@ impl Desk {
             ui.ctx.set_focus(Some(r.id));
             ui.ctx.request_repaint()
         }
+        // Touching anywhere but the field (and the open recent panel)
+        // puts the keyboard away, like tapping outside a text field
+        // anywhere else.
+        if r.focused {
+            let i = &ui.ctx.input;
+            let outside = i.pressed
+                && i.pointer.is_some_and(|p| {
+                    !r.rect.contains(p)
+                        && !(self.v.recent_shown && self.v.recent_panel.contains(p))
+                });
+            if outside {
+                ui.ctx.set_focus(None);
+            }
+        }
         let had = std::mem::replace(&mut self.v.searching, r.focused);
         self.v.editing |= r.focused;
         if r.focused && !had && self.v.query.trim().is_empty() {
@@ -777,6 +791,7 @@ impl Desk {
         const LINE: f32 = 52.;
         let t = ctx.animate_bool(Id::new("recent-searches"), self.v.search_history_open, Tuning::SNAP);
         if t <= 0.001 && !self.v.search_history_open {
+            self.v.recent_shown = false;
             return;
         }
         let field = self.v.search_rect;
@@ -785,7 +800,12 @@ impl Desk {
         let top = field.bottom() + 12.;
         let tall = 32. + items.len().max(1) as f32 * LINE + 44. + 24.;
         let x = (field.left() - 12.).clamp(self.look.gap, (ctx.safe.right() - w - self.look.gap).max(self.look.gap));
-        let panel = rect(x, top, w, tall.min(ctx.safe.bottom() - top - self.look.gap));
+        // Cap the panel so results and recommendations below stay in
+        // sight even with a long memory behind the field.
+        let cap = 32. + 6. * LINE + 44. + 24.;
+        let panel = rect(x, top, w, tall.min(cap).min(ctx.safe.bottom() - top - self.look.gap));
+        self.v.recent_panel = panel;
+        self.v.recent_shown = self.v.search_history_open;
         if self.v.search_history_open {
             let i = &ctx.input;
             let outside = i.pressed && i.pointer.is_some_and(|p| !panel.contains(p) && !field.contains(p));

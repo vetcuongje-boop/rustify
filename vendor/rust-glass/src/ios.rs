@@ -6,6 +6,7 @@ unsafe extern "C" {}
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 
 use objc2::encode::{Encode, Encoding};
 use objc2::rc::{Allocated, Retained};
@@ -34,12 +35,28 @@ thread_local! {
     /// What the text field had after the last change.
     static TYPED: RefCell<String> = const { RefCell::new(String::new()) };
     static KEYBOARD: Cell<f32> = const { Cell::new(0.0) };
+    /// When a system `deleteBackward` was last delivered.
+    static DEL_BACK: RefCell<Option<Instant>> = const { RefCell::new(None) };
+    /// The fallback repeat timer while the system is not repeating deletes.
+    static DEL_TIMER: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+    static DEL_REPEATS: Cell<usize> = const { Cell::new(0) };
 }
 
 thread_local! {
     /// The root view controller, remembered so a package file can be handed
     /// to the share sheet without a window at hand.
     static CONTROLLER: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Stops the fallback delete-repeat timer, if it is running.
+fn stop_repeating_delete() {
+    DEL_TIMER.with(|t| {
+        if let Some(timer) = t.borrow_mut().take() {
+            unsafe { let () = msg_send![&*timer, invalidate]; }
+        }
+    });
+    DEL_BACK.with(|t| *t.borrow_mut() = None);
+    DEL_REPEATS.set(0);
 }
 
 fn send(events: Vec<Event>) {
@@ -92,21 +109,69 @@ fn text(field: &AnyObject) -> String {
 }
 
 extern "C-unwind" fn changed(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    stop_repeating_delete();
     let new = text(this);
     let old = TYPED.replace(new.clone());
     send(difference(&old, &new));
 }
 
-extern "C-unwind" fn done(_: &AnyObject, _: Sel, _: *mut AnyObject) {
+extern "C-unwind" fn done(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    stop_repeating_delete();
     send(vec![Event::Key(Key::Enter)]);
+    // Like Apple's own keyboards, "Done" also puts the keyboard away at
+    // once instead of waiting for the app to drop the field's focus.
+    unsafe { let _: bool = msg_send![this, resignFirstResponder]; }
+}
+
+/// Erases one cluster the way the widget sees it: the hidden field is cut
+/// to match so the next typed change still diffs cleanly, and the app gets
+/// the Backspace directly, instead of through the superclass delete whose
+/// `changed` round-trip lost the system's hold-to-repeat.
+fn erase(field: &AnyObject) {
+    let cur = text(field);
+    if !cur.is_empty() {
+        let end = cur.grapheme_indices(true).last().map_or(cur.len(), |(pos, _)| pos);
+        let new = &cur[..end];
+        TYPED.with(|t| *t.borrow_mut() = new.to_owned());
+        unsafe { let () = msg_send![field, setText: &*NSString::from_str(new)]; }
+    }
+    send(vec![Event::Key(Key::Backspace)]);
+}
+
+fn start_repeating_delete(field: &AnyObject) {
+    DEL_TIMER.with(|t| {
+        let mut slot = t.borrow_mut();
+        if slot.is_none() {
+            let timer: Retained<AnyObject> = unsafe {
+                msg_send![class!(NSTimer), scheduledTimerWithTimeInterval: 0.06f64, target: field, selector: sel!(rustGlassDeleteTick:), userInfo: std::ptr::null::<AnyObject>(), repeats: true]
+            };
+            *slot = Some(timer);
+        }
+    });
 }
 
 /// The text of the widget can be longer than what was typed since it got the focus.
 extern "C-unwind" fn delete(this: &AnyObject, _: Sel) {
-    if text(this).is_empty() {
-        return send(vec![Event::Key(Key::Backspace)]);
+    DEL_BACK.with(|t| *t.borrow_mut() = Some(Instant::now()));
+    start_repeating_delete(this);
+    erase(this);
+}
+
+/// Fallback repeat while the system keyboard is not repeating deletes on
+/// its own: after a short hold it erases at a steady rate until the field
+/// is empty, the keyboard goes away, or the system takes over repeating.
+extern "C-unwind" fn delete_tick(field: &AnyObject, _: Sel, _: *mut AnyObject) {
+    let first: bool = unsafe { msg_send![field, isFirstResponder] };
+    let held_by_system = DEL_BACK
+        .with(|t| t.borrow().is_some_and(|at| at.elapsed() < Duration::from_millis(500)));
+    if !first || text(field).is_empty() || DEL_REPEATS.get() >= 40 {
+        return stop_repeating_delete();
     }
-    unsafe { msg_send![super(this, class!(UITextField)), deleteBackward] }
+    if held_by_system {
+        return;
+    }
+    DEL_REPEATS.set(DEL_REPEATS.get() + 1);
+    erase(field);
 }
 
 extern "C-unwind" fn moved(_: &AnyObject, _: Sel, note: &AnyObject) {
@@ -137,6 +202,7 @@ fn field_class() -> &'static AnyClass {
             class.add_method(sel!(rustGlassChanged:), changed as extern "C-unwind" fn(_, _, _));
             class.add_method(sel!(rustGlassDone:), done as extern "C-unwind" fn(_, _, _));
             class.add_method(sel!(deleteBackward), delete as extern "C-unwind" fn(_, _));
+            class.add_method(sel!(rustGlassDeleteTick:), delete_tick as extern "C-unwind" fn(_, _, _));
             class.add_method(sel!(rustGlassKeyboardMoved:), moved as extern "C-unwind" fn(_, _, _));
         }
         class.register()
@@ -187,6 +253,7 @@ impl Keys {
 
     /// Opens or closes the keyboard. `fresh` when another field begins.
     pub fn show(&self, show: bool, fresh: bool) {
+        stop_repeating_delete();
         unsafe {
             if show {
                 if fresh {

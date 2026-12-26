@@ -33,6 +33,11 @@ pub(crate) struct TimeStretch {
     /// Absolute output frame the next segment lands on.
     synth: usize,
     hann: Vec<f32>,
+    /// Segment size the producer works with; widened in Auto speed mode
+    /// away from normal tempo so fast/slow playback stays smoother.
+    win: usize,
+    hop: usize,
+    search: usize,
 }
 
 impl TimeStretch {
@@ -51,6 +56,9 @@ impl TimeStretch {
             read: 0,
             synth: 0,
             hann: Vec::new(),
+            win: WIN,
+            hop: HOP,
+            search: SEARCH,
         };
         s.hann = (0..WIN)
             .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / WIN as f32).cos())
@@ -71,6 +79,16 @@ impl TimeStretch {
         self.out_base = 0;
         self.read = 0;
         self.synth = 0;
+    }
+
+    /// Resizes the working window. Call right after `reset`, before `push`.
+    pub fn configure(&mut self, win: usize) {
+        self.win = win.max(256);
+        self.hop = (self.win / 2).max(64);
+        self.search = (self.win / 4).max(32);
+        self.hann = (0..self.win)
+            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / self.win as f32).cos())
+            .collect();
     }
 
     fn input_end(&self) -> usize {
@@ -94,17 +112,17 @@ impl TimeStretch {
 
     fn produce(&mut self) {
         loop {
-            if self.input_end() < self.ana + WIN + SEARCH {
+            if self.input_end() < self.ana + self.win + self.search {
                 break;
             }
             let expected = self.ana;
             let start = if self.have_prev { self.search() } else { expected };
-            if self.synth + WIN > self.out_base + self.norm.len() {
-                let missing = self.synth + WIN - (self.out_base + self.norm.len());
+            if self.synth + self.win > self.out_base + self.norm.len() {
+                let missing = self.synth + self.win - (self.out_base + self.norm.len());
                 self.out.resize(self.out.len() + missing * self.channels, 0.);
                 self.norm.resize(self.norm.len() + missing, 0.);
             }
-            for i in 0..WIN {
+            for i in 0..self.win {
                 let w = self.hann[i];
                 let slot = self.synth + i - self.out_base;
                 self.norm[slot] += w;
@@ -115,17 +133,17 @@ impl TimeStretch {
             }
             self.prev_ana = start;
             self.have_prev = true;
-            self.synth += HOP;
+            self.synth += self.hop;
             // The analysis grid advances by the requested ratio fixedly;
             // the searched offset applies to this segment only, so the
             // search cannot drift the tempo on periodic material.
-            self.ana = expected + (HOP as f64 * self.rate).round() as usize;
-            if self.ana > self.base + SEARCH + WIN {
+            self.ana = expected + (self.hop as f64 * self.rate).round() as usize;
+            if self.ana > self.base + self.search + self.win {
                 // Keep everything the next search can still read: its
                 // candidates reach back SEARCH from ana, and its
                 // reference starts at prev_ana + HOP, which sits behind
                 // ana - SEARCH whenever the tempo is above 1.
-                let keep_from = (self.ana - SEARCH).min(self.prev_ana + HOP);
+                let keep_from = (self.ana - self.search).min(self.prev_ana + self.hop);
                 if keep_from > self.base {
                     let drop = keep_from - self.base;
                     self.buf.drain(..drop * self.channels);
@@ -139,12 +157,12 @@ impl TimeStretch {
     /// best matches where the previous segment naturally continues.
     fn search(&self) -> usize {
         let expected = self.ana as i64;
-        let reference = (self.prev_ana + HOP) as i64;
+        let reference = (self.prev_ana + self.hop) as i64;
         let end = self.input_end() as i64;
         let mut best = expected;
         let mut best_score = f32::NEG_INFINITY;
-        let mut d = -(SEARCH as i64);
-        while d <= SEARCH as i64 {
+        let mut d = -(self.search as i64);
+        while d <= self.search as i64 {
             let cand = expected + d;
             if cand >= self.base as i64
                 && cand + CHECK as i64 <= end

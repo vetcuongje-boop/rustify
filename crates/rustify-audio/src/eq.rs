@@ -1,6 +1,6 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
 use crate::spectrum::Tap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const EQ_BANDS: usize = 6;
@@ -23,11 +23,17 @@ pub enum EqEffect {
     Echo,
     Chorus,
     Reverb,
+    EightD,
+    Surround,
+    Transparency,
+    Robot,
+    Vinyl,
+    Wide,
 }
 
 impl EqEffect {
     /// Stable order used by the UI and persisted settings.
-    pub const ALL: [EqEffect; 8] = [
+    pub const ALL: [EqEffect; 14] = [
         EqEffect::None,
         EqEffect::Underwater,
         EqEffect::UnderwaterWave,
@@ -36,6 +42,12 @@ impl EqEffect {
         EqEffect::Echo,
         EqEffect::Chorus,
         EqEffect::Reverb,
+        EqEffect::EightD,
+        EqEffect::Surround,
+        EqEffect::Transparency,
+        EqEffect::Robot,
+        EqEffect::Vinyl,
+        EqEffect::Wide,
     ];
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(EqEffect::None)
@@ -53,6 +65,32 @@ impl EqEffect {
             EqEffect::Echo => "Echo",
             EqEffect::Chorus => "Chorus",
             EqEffect::Reverb => "Reverb",
+            EqEffect::EightD => "8D",
+            EqEffect::Surround => "Surround",
+            EqEffect::Transparency => "Transparency",
+            EqEffect::Robot => "Robot",
+            EqEffect::Vinyl => "Vinyl",
+            EqEffect::Wide => "Wide",
+        }
+    }
+    /// The two knob ranges of the effect: (label key, min, max, default).
+    /// A stored 0 means the knob has not been touched yet.
+    pub fn knobs(self) -> [(&'static str, f32, f32, f32); 2] {
+        match self {
+            EqEffect::None => [("Depth", 0.02, 1., 0.5), ("Rate", 0.02, 1., 0.5)],
+            EqEffect::Underwater => [("Cutoff", 250., 1600., 480.), ("Resonance", 0.5, 2., WATER_Q1)],
+            EqEffect::UnderwaterWave => [("Cutoff", 300., 1800., 560.), ("Depth", 0.02, 0.6, WATER_DEPTH)],
+            EqEffect::LoFi => [("Grit", 0.02, 1., 0.36), ("Tone", 1800., 9000., 3400.)],
+            EqEffect::Telephone => [("Low cut", 180., 700., 320.), ("High cut", 1600., 6000., 3200.)],
+            EqEffect::Echo => [("Time", 60., 600., 240.), ("Feedback", 0.02, 0.65, 0.32)],
+            EqEffect::Chorus => [("Rate", 0.1, 2.5, CHORUS_LFO_HZ as f32), ("Depth", 1., 18., 10.)],
+            EqEffect::Reverb => [("Size", 0.5, 2., 1.), ("Decay", 0.3, 0.92, 0.72)],
+            EqEffect::EightD => [("Speed", 0.04, 0.5, 0.12), ("Depth", 0.02, 1., 0.8)],
+            EqEffect::Surround => [("Width", 0.02, 1., 0.6), ("Room", 0.02, 1., 0.5)],
+            EqEffect::Transparency => [("Air", 0.2, 8., 4.), ("Clarity", 0.2, 6., 2.5)],
+            EqEffect::Robot => [("Frequency", 25., 160., 55.), ("Depth", 0.1, 1., 0.85)],
+            EqEffect::Vinyl => [("Wow", 0.02, 1., 0.4), ("Tone", 2500., 9000., 5500.)],
+            EqEffect::Wide => [("Width", 0.02, 1., 0.55), ("Bass cut", 80., 400., 150.)],
         }
     }
 }
@@ -64,6 +102,8 @@ pub struct EqConfig {
     /// None enables automatic headroom. Some(0) leaves the level unchanged.
     pub preamp: Option<f32>,
     pub effect: EqEffect,
+    /// The two knobs of `effect`, inside the ranges of `EqEffect::knobs`.
+    pub fx: [f32; 2],
 }
 
 fn finite(v: f32) -> f32 {
@@ -89,6 +129,12 @@ impl EqConfig {
     fn sanitized(mut self) -> Self {
         self.gains = self.gains.map(|v| finite(v).clamp(-EQ_MAX_DB, EQ_MAX_DB));
         self.preamp = self.preamp.map(|v| finite(v).clamp(-18., 6.));
+        let knobs = self.effect.knobs();
+        for k in 0..2 {
+            let (_, min, max, dflt) = knobs[k];
+            let v = self.fx[k];
+            self.fx[k] = if v.is_finite() && v != 0. { v.clamp(min, max) } else { dflt };
+        }
         self
     }
     // Squared magnitude of the same cascade used for playback. Compute off
@@ -149,6 +195,16 @@ impl EqConfig {
     }
 }
 
+/// The stored knob pair with untouched (0) entries replaced by defaults.
+fn fx_pair(effect: EqEffect, fx: [f32; 2]) -> [f32; 2] {
+    let knobs = effect.knobs();
+    [0, 1].map(|k| {
+        let (_, min, max, dflt) = knobs[k];
+        let v = fx[k];
+        if v.is_finite() && v != 0. { v.clamp(min, max) } else { dflt }
+    })
+}
+
 #[derive(Debug)]
 pub struct EqShared {
     settings: Mutex<(EqConfig, f32)>,
@@ -156,6 +212,8 @@ pub struct EqShared {
     version: AtomicU64,
     /// Playback speed (pitch-preserving tempo), as f32 bits.
     speed: AtomicU32,
+    /// Auto tempo: widen the stretch window away from normal speed.
+    speed_auto: AtomicU8,
     pub(crate) tap: Tap,
 }
 impl Default for EqShared {
@@ -170,6 +228,7 @@ impl EqShared {
             rate: AtomicU32::new(48000),
             version: AtomicU64::new(1),
             speed: AtomicU32::new(1.0f32.to_bits()),
+            speed_auto: AtomicU8::new(0),
             tap: Tap::default(),
         }
     }
@@ -199,6 +258,13 @@ impl EqShared {
     }
     pub fn speed(&self) -> f32 {
         f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+    /// Auto tempo widening on or off (see [`EqShared::set_speed`]).
+    pub fn set_speed_auto(&self, auto: bool) {
+        self.speed_auto.store(auto as u8, Ordering::Relaxed);
+    }
+    pub fn speed_auto(&self) -> bool {
+        self.speed_auto.load(Ordering::Relaxed) != 0
     }
 }
 
@@ -356,6 +422,11 @@ pub(crate) struct EqRuntime {
     release: f32,
     capture: bool,
     speed: f32,
+    speed_auto: bool,
+    fx_a: f32,
+    fx_b: f32,
+    /// Last dry sample of each channel, for effects that read the other ear.
+    other: [f32; 2],
     stretch: crate::stretch::TimeStretch,
 }
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
@@ -405,6 +476,8 @@ impl EqRuntime {
         let active_effect = wanted_effect;
         let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
         let speed = shared.speed();
+        let speed_auto = shared.speed_auto();
+        let [fx_a, fx_b] = fx_pair(wanted_effect, cfg.fx);
         let mut rt = Self {
             shared,
             version,
@@ -433,6 +506,10 @@ impl EqRuntime {
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
             speed,
+            speed_auto,
+            fx_a,
+            fx_b,
+            other: [0.; 2],
             stretch: crate::stretch::TimeStretch::new(channels.max(1)),
         };
         rt.update();
@@ -442,9 +519,16 @@ impl EqRuntime {
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
         let speed = self.shared.speed();
-        if (speed - self.speed).abs() > 0.001 {
+        let auto = self.shared.speed_auto();
+        if (speed - self.speed).abs() > 0.001 || auto != self.speed_auto {
             self.speed = speed;
+            self.speed_auto = auto;
             self.stretch.reset(self.states.len().max(1), speed as f64);
+            // Auto widens the window away from normal tempo, where a short
+            // window repeats too audibly; Free always uses the snappy one.
+            if auto && (speed - 1.).abs() > 0.08 {
+                self.stretch.configure(2048);
+            }
         }
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
@@ -463,44 +547,61 @@ impl EqRuntime {
                 } else {
                     EqEffect::None
                 };
+                let [a, b] = fx_pair(self.wanted_effect, cfg.fx);
+                if a != self.fx_a || b != self.fx_b {
+                    self.fx_a = a;
+                    self.fx_b = b;
+                    if self.active_effect == self.wanted_effect {
+                        self.update_fx_coeffs();
+                    }
+                }
                 self.version = ver;
             }
         }
     }
     fn update_fx_coeffs(&mut self) {
         let hi = self.fs * 0.45;
+        let (a, b) = (self.fx_a, self.fx_b);
         match self.active_effect {
             EqEffect::Underwater => {
-                self.fx_coeffs[0] =
-                    Biquad::lowpass(self.fs, WATER_STATIC_CUTOFF.min(hi), WATER_Q1);
-                self.fx_coeffs[1] = Biquad::lowpass(
-                    self.fs,
-                    (WATER_STATIC_CUTOFF * 1.45).min(hi),
-                    WATER_Q2,
-                );
+                self.fx_coeffs[0] = Biquad::lowpass(self.fs, a.min(hi), b);
+                self.fx_coeffs[1] = Biquad::lowpass(self.fs, (a * 1.45).min(hi), WATER_Q2);
             }
             EqEffect::UnderwaterWave => {
-                let mult = 1. + WATER_DEPTH * self.fx_phase.sin() as f32;
-                self.fx_coeffs[0] =
-                    Biquad::lowpass(self.fs, (WATER_WAVE_CUTOFF * mult).min(hi), WATER_Q1);
-                self.fx_coeffs[1] = Biquad::lowpass(
-                    self.fs,
-                    (WATER_WAVE_CUTOFF * 1.45 * mult).min(hi),
-                    WATER_Q2,
-                );
+                let mult = 1. + b * self.fx_phase.sin() as f32;
+                self.fx_coeffs[0] = Biquad::lowpass(self.fs, (a * mult).min(hi), WATER_Q1);
+                self.fx_coeffs[1] = Biquad::lowpass(self.fs, (a * 1.45 * mult).min(hi), WATER_Q2);
             }
             EqEffect::Telephone => {
-                self.fx_coeffs[0] = Biquad::highpass(self.fs, 320., 0.75);
-                self.fx_coeffs[1] = Biquad::lowpass(self.fs, 3200., 0.70);
+                self.fx_coeffs[0] = Biquad::highpass(self.fs, a, 0.75);
+                self.fx_coeffs[1] = Biquad::lowpass(self.fs, b.min(hi), 0.70);
             }
             EqEffect::LoFi => {
-                self.fx_coeffs[0] = Biquad::lowpass(self.fs, 3400., 0.70);
+                self.fx_coeffs[0] = Biquad::lowpass(self.fs, b.min(hi), 0.70);
             }
-            EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
+            EqEffect::Transparency => {
+                self.fx_coeffs[0] = Biquad::highpass(self.fs, 30., 0.7);
+                self.fx_coeffs[1] = Biquad::peaking(self.fs, 3000., b);
+                self.fx_coeffs[2] = Biquad::peaking(self.fs, 12000.0.min(hi), a);
+            }
+            EqEffect::Vinyl => {
+                self.fx_coeffs[0] = Biquad::lowpass(self.fs, b.min(hi), 0.7);
+            }
+            EqEffect::Wide => {
+                self.fx_coeffs[0] = Biquad::highpass(self.fs, b, 0.7);
+            }
+            EqEffect::None
+            | EqEffect::Echo
+            | EqEffect::Chorus
+            | EqEffect::Reverb
+            | EqEffect::EightD
+            | EqEffect::Surround
+            | EqEffect::Robot => {}
         }
     }
     fn reset_fx_states(&mut self) {
         self.fx_phase = 0.;
+        self.other = [0.; 2];
         for ch in &mut self.fx_channels {
             ch.states = [State::default(); 4];
             ch.echo.clear();
@@ -566,7 +667,8 @@ impl EqRuntime {
             }
             let rate = match self.active_effect {
                 EqEffect::UnderwaterWave => WATER_LFO_HZ as f64,
-                EqEffect::Chorus => CHORUS_LFO_HZ,
+                EqEffect::Chorus | EqEffect::EightD | EqEffect::Robot => self.fx_a as f64,
+                EqEffect::Vinyl => 0.55,
                 _ => 0.,
             };
             if rate > 0. {
@@ -598,6 +700,11 @@ impl EqRuntime {
             let phase = self.fx_phase;
             let coeffs = self.fx_coeffs;
             let lofi_period = self.lofi_period;
+            let other = if channel == 0 { self.other[1] } else { self.other[0] };
+            if channel < 2 {
+                self.other[channel] = dry;
+            }
+            let (fa, fb) = (self.fx_a, self.fx_b);
             let wet = {
                 let ch = &mut self.fx_channels[channel];
                 match effect {
@@ -613,8 +720,9 @@ impl EqRuntime {
                     }
                     EqEffect::LoFi => {
                         let lp = ch.states[0].run(coeffs[0], dry as f64) as f32;
+                        let steps = 6. + fa * 250.;
                         if ch.hold_n == 0 {
-                            ch.hold_v = (lp * 96.).round() / 96.;
+                            ch.hold_v = (lp * steps).round() / steps;
                             ch.hold_n = lofi_period - 1;
                         } else {
                             ch.hold_n -= 1;
@@ -622,19 +730,20 @@ impl EqRuntime {
                         ch.hold_v
                     }
                     EqEffect::Echo => {
-                        let delayed = ch.echo.read(fs * 0.24);
-                        ch.echo.write(dry + delayed * 0.32);
-                        dry + delayed * 0.48
+                        let delayed = ch.echo.read(fs * fa / 1000.);
+                        ch.echo.write(dry + delayed * fb);
+                        dry + delayed * (0.25 + fb * 0.6)
                     }
                     EqEffect::Chorus => {
                         let lfo = (phase + channel as f64 * 0.9).sin() as f32;
-                        let delayed = ch.chorus.read(fs * (14. + 3. * lfo) / 1000.);
+                        let ms = 5. + fb * 0.8 + lfo * fb * 0.25;
+                        let delayed = ch.chorus.read(fs * ms / 1000.);
                         ch.chorus.write(dry);
                         dry * 0.72 + delayed * 0.55
                     }
                     EqEffect::Reverb => {
-                        let delays = [fs * 0.0297, fs * 0.0371, fs * 0.0411];
-                        let feedback = [0.72, 0.70, 0.68];
+                        let delays = [fs * 0.0297 * fa, fs * 0.0371 * fa, fs * 0.0411 * fa];
+                        let feedback = [fb, (fb - 0.02).max(0.05), (fb - 0.04).max(0.05)];
                         let mut rev = 0.;
                         for i in 0..3 {
                             let d = ch.reverb[i].read(delays[i]);
@@ -642,6 +751,44 @@ impl EqRuntime {
                             rev += d;
                         }
                         dry * 0.80 + (rev / 3.) * 1.15
+                    }
+                    EqEffect::EightD => {
+                        let s = (phase + channel as f64 * std::f64::consts::PI).sin() as f32;
+                        dry * (1. - fb * (0.5 + 0.5 * s)) + other * 0.12 * fb
+                    }
+                    EqEffect::Surround => {
+                        let mid = (dry + other) * 0.5;
+                        let side = (dry - other) * 0.5;
+                        let wide = mid + side * (1. + fa * 1.4);
+                        let delays = [0.0093, 0.0137, 0.0189];
+                        let mut rev = 0.;
+                        for i in 0..3 {
+                            let d = ch.reverb[i].read(fs * delays[i]);
+                            ch.reverb[i].write(dry + d * 0.25);
+                            rev += d;
+                        }
+                        wide * 0.85 + (rev / 3.) * fb * 0.9
+                    }
+                    EqEffect::Transparency => {
+                        let a = ch.states[0].run(coeffs[0], dry as f64);
+                        let b = ch.states[1].run(coeffs[1], a);
+                        ch.states[2].run(coeffs[2], b) as f32
+                    }
+                    EqEffect::Robot => {
+                        let m = phase.sin() as f32;
+                        dry * (0.22 + 0.78 * fb * m) + dry * (1. - fb) * 0.4
+                    }
+                    EqEffect::Vinyl => {
+                        let wow = phase.sin() as f32;
+                        let delayed = ch.chorus.read(fs * (0.018 + wow * fa * 0.006));
+                        ch.chorus.write(dry);
+                        let lp = ch.states[0].run(coeffs[0], delayed as f64) as f32;
+                        (lp * 1.25).tanh() * 0.9
+                    }
+                    EqEffect::Wide => {
+                        let side = (dry - other) * 0.5;
+                        let hp = ch.states[0].run(coeffs[0], side as f64) as f32;
+                        dry + hp * fa * 2.2
                     }
                 }
             };

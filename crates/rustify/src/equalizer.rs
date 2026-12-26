@@ -224,7 +224,18 @@ impl Extras {
     pub fn eq_config(&self) -> EqConfig {
         let mut cfg = self.profile().curve.config(self.eq_enabled);
         cfg.effect = EqEffect::from_index(self.eq_effect as usize);
+        let i = cfg.effect.index();
+        cfg.fx = [self.fx_value(i, 0), self.fx_value(i, 1)];
         cfg
+    }
+    /// A stored knob value, or its default while still untouched (0).
+    fn fx_value(&self, effect: usize, k: usize) -> f32 {
+        let raw = self.extra.eq_fx.get(effect * 2 + k).copied().unwrap_or(0.);
+        if raw == 0. || !raw.is_finite() {
+            EqEffect::from_index(effect).knobs()[k].3
+        } else {
+            raw
+        }
     }
     pub fn validate_eq(&mut self) {
         self.restore_profile(self.profile());
@@ -280,6 +291,8 @@ pub struct Editor {
     deleting: Option<String>,
     last_press: Option<usize>,
     ignore_drag: Option<usize>,
+    fx_last: Option<(usize, usize)>,
+    fx_frozen: Option<(usize, usize)>,
     manual: Option<f32>,
     redo: bool,
 }
@@ -293,6 +306,12 @@ fn effect_hint(e: EqEffect) -> &'static str {
         EqEffect::Echo => tr("Slapback echo with soft feedback"),
         EqEffect::Chorus => tr("Shimmering modulated stereo delay"),
         EqEffect::Reverb => tr("Cavernous reverb tail"),
+        EqEffect::EightD => tr("Round-the-head sound that circles as it plays"),
+        EqEffect::Surround => tr("Wide dome of sound around the music"),
+        EqEffect::Transparency => tr("Clear, open and airy, as if the headphones vanished"),
+        EqEffect::Robot => tr("Ring-modulated mechanical voice"),
+        EqEffect::Vinyl => tr("Worn vinyl warmth, wobble and gentle grit"),
+        EqEffect::Wide => tr("Stereo stretched wide, centre kept in place"),
     }
 }
 fn signed(v: f32) -> String {
@@ -317,12 +336,16 @@ impl Desk {
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
         let trim = if narrow && manual { 38. } else { 0. };
-        let card = ui.allocate(vec2(width, 446. + view + trim));
+        let fx_cols = ((w / 104.).floor() as usize).clamp(3, 6);
+        let fx_rows = (EqEffect::ALL.len() + fx_cols - 1) / fx_cols;
+        let fx_extra = fx_rows as f32 * 36. + 68. - 36.;
+        let card = ui.allocate(vec2(width, 446. + view + trim + fx_extra));
         if !card.intersects(&ui.clip) {
             return;
         }
         let line = |y: f32, h: f32| sub(card, 16., y, w, h);
         let before = self.extra.profile();
+        let fx_before = self.extra.eq_fx;
         let mut persist = false;
         let mut held = false;
         surface(ui, card, 23., 0.);
@@ -520,17 +543,27 @@ impl Desk {
 
         let b = line(392. + view + trim, 36.);
         text(ui, sub(b, 0., 0., 52., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
-        let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
-        let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
-        if picker(ui, "eq-effect", sub(b, 60., 0., 172., 36.), &mut effect, &effect_names) {
-            self.extra.eq_effect = effect as u8;
+        let cur_fx = EqEffect::from_index(self.extra.eq_effect as usize);
+        let bw = (w - 60. - (fx_cols as f32 - 1.) * 6.) / fx_cols as f32;
+        for (i, e) in EqEffect::ALL.iter().enumerate() {
+            let at = sub(b, 60. + (i % fx_cols) as f32 * (bw + 6.), (i / fx_cols) as f32 * 36., bw, 30.);
+            if chip(ui, ("eq-fx", i), at, tr(e.label()), 12.5, cur_fx.index() == i) && cur_fx.index() != i {
+                self.extra.eq_effect = i as u8;
+            }
         }
-        let fx = EqEffect::ALL.get(effect).copied().unwrap_or(EqEffect::None);
+        let fx = EqEffect::from_index(self.extra.eq_effect as usize);
         let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { MUTED };
-        text(ui, sub(b, 244., 0., if tiny { 0. } else { (w - 244.).max(0.) }, 36.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        if fx != EqEffect::None {
+            let ky = b.top() + fx_rows as f32 * 36. + 14.;
+            held |= self.fx_knobs(ui, fx, ky);
+            text(ui, sub(b, 316., fx_rows as f32 * 36. + 20., (w - 316.).max(0.), 62.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        } else {
+            text(ui, sub(b, 60., fx_rows as f32 * 36. + 20., w - 60., 62.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        }
 
-        if before != self.extra.profile() {
-            if !self.v.eq.dragging {
+        let profile_changed = before != self.extra.profile();
+        if profile_changed || fx_before != self.extra.eq_fx {
+            if profile_changed && !self.v.eq.dragging {
                 self.v.eq.undo = Some(before);
                 self.v.eq.redo = swapping && !self.v.eq.redo;
             }
@@ -543,6 +576,85 @@ impl Desk {
         if persist {
             self.save()
         }
+    }
+
+    /// Two draggable knobs for the chosen effect's parameters, pulled
+    /// vertically like the band faders; double-click (or right-click, or
+    /// Delete while focused) returns a knob to its default, stored as 0.
+    fn fx_knobs(&mut self, ui: &mut Ui, fx: EqEffect, ky: f32) -> bool {
+        let idx = fx.index();
+        let mut held = false;
+        for k in 0..2 {
+            let (label, min, max, dflt) = fx.knobs()[k];
+            let cx = 76. + k as f32 * 120.;
+            let id = ui.make_id(("eq-knob", idx, k));
+            let hit = Rect::from_center_size(vec2(cx + 16., ky + 21.), vec2(72., 84.));
+            let r = ui.interact(id, hit, Sense::Drag);
+            ui.ctx.focusable(id);
+            let mut v = self.fx_value(idx, k);
+            if r.pressed {
+                let reset = r.double_clicked && self.v.eq.fx_last == Some((idx, k));
+                self.v.eq.fx_last = Some((idx, k));
+                if reset {
+                    self.extra.eq_fx[idx * 2 + k] = 0.;
+                    self.v.eq.fx_frozen = Some((idx, k));
+                    v = dflt;
+                }
+            }
+            if !r.held && self.v.eq.fx_frozen == Some((idx, k)) {
+                self.v.eq.fx_frozen = None;
+            }
+            if r.secondary_clicked {
+                self.extra.eq_fx[idx * 2 + k] = 0.;
+                v = dflt;
+            } else if self.v.eq.fx_frozen == Some((idx, k)) {
+                v = dflt;
+            } else if r.held || r.pressed {
+                if let Some(p) = r.pointer {
+                    let t = (1. - (p.y - hit.top()) / hit.height()).clamp(0., 1.);
+                    v = min + t * (max - min);
+                }
+            }
+            if r.focused {
+                let step = (max - min) / 20.;
+                if ui.ctx.input.take_key(Key::Up) || ui.ctx.input.take_key(Key::Right) {
+                    v += step;
+                }
+                if ui.ctx.input.take_key(Key::Down) || ui.ctx.input.take_key(Key::Left) {
+                    v -= step;
+                }
+                if ui.ctx.input.take_key(Key::Delete) {
+                    self.extra.eq_fx[idx * 2 + k] = 0.;
+                    v = dflt;
+                }
+            }
+            v = v.clamp(min, max);
+            if v != self.fx_value(idx, k) {
+                self.extra.eq_fx[idx * 2 + k] = v;
+            }
+            if r.hovered || r.held {
+                ui.ctx.cursor = rust_glass::context::Cursor::Grab;
+            }
+            if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Slider, hit) {
+                n.label(tr(label)).numeric(v as f64, min as f64, max as f64, Some(((max - min) / 20.) as f64));
+            }
+            held |= r.held;
+            // The knob: a disc, two end stops and a needle.
+            let norm = ((v - min) / (max - min)).clamp(0., 1.);
+            let ang = (-135. + 270. * norm).to_radians();
+            let c = vec2(cx + 16., ky + 21.);
+            let mut p = ui.painter();
+            p.fill(Rect::from_center_size(c, vec2(36., 36.)), Corner::Capsule, Color::white(0.10));
+            let tip = |a: f32, len: f32| c + vec2(a.sin(), -a.cos()) * len;
+            let stop = 135f32.to_radians();
+            p.line(tip(-stop, 14.), tip(-stop, 20.), 2., MUTED);
+            p.line(tip(stop, 14.), tip(stop, 20.), 2., MUTED);
+            p.line(c, tip(ang, 14.), 2.5, accent_color());
+            center(ui, sub(hit, 0., 56., 72., 18.), tr(label), 11.5, Weight::Medium, muted_color());
+            let pct = format!("{:.0}%", norm * 100.);
+            center(ui, sub(hit, 0., 72., 72., 16.), &pct, 11., Weight::Regular, MUTED);
+        }
+        held
     }
 
     fn preset_editor(&mut self, ui: &mut Ui, a: Rect) -> bool {

@@ -564,7 +564,7 @@ impl Desk {
                 let z = col.min(h - DECK - 24.).max(80.);
                 let top = (h - z - 24. - DECK) * 0.5;
                 self.stage_art(ui, sub(b, if words { 0. } else { (col - z) * 0.5 }, top, z, z));
-                self.deck(ui, sub(b, 0., top + z + 8., col, DECK));
+                self.deck(ui, sub(b, 0., top + z + 16., col, DECK));
                 if let (Some(t), true) = (&playing, words) {
                     self.verse(ui, sub(b, col + gap, 0., w - col - gap, h), t, self.audio.position_ms, w >= 760., false)
                 }
@@ -678,8 +678,33 @@ impl Desk {
         } else {
             vec2(0., 0.)
         };
-        let grown = a.width() * (1. + bounce * 0.055);
-        self.now_art(ui, Rect::from_center_size(a.center() + follow, vec2(grown, grown)));
+        // Mostly sideways growth, so the cover never reaches the words.
+        let art = Rect::from_center_size(
+            a.center() + follow,
+            vec2(a.width() * (1. + bounce * 0.07), a.height() * (1. + bounce * 0.035)),
+        );
+        if bounce > 0.01 {
+            // Cinematic lift: a shadow that spreads and sinks as the
+            // cover jumps, deepening the fall, plus a swept highlight.
+            let mut p = ui.painter();
+            let drop = Rect::from_center_size(
+                art.center() + vec2(0., art.height() * 0.36 + bounce * 12.),
+                vec2(art.width() * 0.94, art.height() * 0.14),
+            );
+            p.fill(drop, Corner::Capsule, Color::black(0.30 * bounce));
+            p.shadow(art, 22., 16. + bounce * 24., Color::black(0.22 + 0.28 * bounce));
+        }
+        self.now_art(ui, art);
+        if bounce > 0.01 {
+            let mut p = ui.painter();
+            p.gradient(
+                sub(art, 0., 0., art.width(), art.height() * 0.20),
+                18.,
+                Color::white(0.15 * bounce),
+                Color::white(0.),
+                vec2(0., 1.),
+            );
+        }
         if drag.held && st.active && st.dx.abs() > 26. && st.dx.abs() >= st.dy.abs() {
             let target = scrub_target(self.audio.position_ms, self.audio.duration_ms, st.dx);
             let label = format_ms(target);
@@ -766,12 +791,20 @@ impl Desk {
         } else {
             self.progress(ui, sub(a, -4., 112., w + 8., 32.));
         }
-        self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
+        // The transport and tool row hop a few points with the music.
+        let hop = self.bounce_amount(ui.ctx) * 2.5;
+        self.transport(ui, vec2(a.center().x, a.top() + 176. - hop * 1.2), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 232.).clamp(48., 170.), 34.));
+        self.volume(ui, sub(a, -6., y + 1., (w - 292.).clamp(48., 170.), 34.));
         let words = self.v.stage.mode == 1;
         let speed_pct = self.extra.speed_percent();
-        if chip(ui, "stage-speed", sub(a, w - 226., y + 3., 42., 30.), speed_label(speed_pct), 13., speed_pct != 100) {
+        if chip(ui, "stage-speed-mode", sub(a, w - 292., y + 3. - hop, 62., 30.), if self.extra.speed_auto { tr("Auto") } else { tr("Free") }, 12.5, self.extra.speed_auto) {
+            self.extra.speed_auto = !self.extra.speed_auto;
+            self.player.equalizer().set_speed_auto(self.extra.speed_auto);
+            self.save();
+            ui.ctx.toast(Some(Icon::Clock), format!("{}: {}", tr("Speed"), if self.extra.speed_auto { tr("Auto") } else { tr("Free") }));
+        }
+        if chip(ui, "stage-speed", sub(a, w - 226., y + 3. - hop, 42., 30.), speed_label(speed_pct), 13., speed_pct != 100) {
             let next = match speed_pct {
                 50 => 75,
                 75 => 100,
@@ -785,21 +818,21 @@ impl Desk {
             self.save();
             ui.ctx.toast(Some(Icon::Clock), format!("{}: {}", tr("Speed"), speed_label(next)));
         }
-        if icon(ui, "stage-bounce", sub(a, w - 180., y, 36., 36.), Icon::Wave, tr(bounce_name(self.extra.bounce)), self.extra.bounce != 0) {
+        if icon(ui, "stage-bounce", sub(a, w - 180., y - hop, 36., 36.), Icon::Wave, tr(bounce_name(self.extra.bounce)), self.extra.bounce != 0) {
             self.extra.bounce = (self.extra.bounce + 1) % 5;
             self.save();
             ui.ctx.toast(Some(Icon::Wave), tr(bounce_name(self.extra.bounce)));
         }
-        if icon(ui, "stage-eq", sub(a, w - 144., y, 36., 36.), Icon::Sliders, tr("Equalizer"), self.v.pane == Pane::Equalizer) {
+        if icon(ui, "stage-eq", sub(a, w - 144., y - hop, 36., 36.), Icon::Sliders, tr("Equalizer"), self.v.pane == Pane::Equalizer) {
             self.flip(Pane::Equalizer)
         }
-        if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
+        if icon(ui, "stage-words", sub(a, w - 108., y - hop, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })
         }
-        if icon(ui, "stage-next", sub(a, w - 72., y, 36., 36.), Icon::MusicQueue, tr("Queue"), self.v.pane == Pane::Queue) {
+        if icon(ui, "stage-next", sub(a, w - 72., y - hop, 36., 36.), Icon::MusicQueue, tr("Queue"), self.v.pane == Pane::Queue) {
             self.flip(Pane::Queue)
         }
-        self.more_button(ui, sub(a, w - 36., y, 36., 36.), true)
+        self.more_button(ui, sub(a, w - 36., y - hop, 36., 36.), true)
     }
     /// Everything about the current song: its cover, the people behind it, what comes next.
     pub fn details(&mut self, ui: &mut Ui) {
