@@ -38,6 +38,8 @@ pub(crate) struct TimeStretch {
     win: usize,
     hop: usize,
     search: usize,
+    /// How much of the continuation a candidate is scored on.
+    check: usize,
 }
 
 impl TimeStretch {
@@ -59,6 +61,7 @@ impl TimeStretch {
             win: WIN,
             hop: HOP,
             search: SEARCH,
+            check: CHECK,
         };
         s.hann = (0..WIN)
             .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / WIN as f32).cos())
@@ -81,11 +84,16 @@ impl TimeStretch {
         self.synth = 0;
     }
 
-    /// Resizes the working window. Call right after `reset`, before `push`.
-    pub fn configure(&mut self, win: usize) {
+    /// Resizes the working window (and its search reach). Call right
+    /// after `reset`, before `push`.
+    pub fn configure(&mut self, win: usize, search: usize) {
         self.win = win.max(256);
         self.hop = (self.win / 2).max(64);
-        self.search = (self.win / 4).max(32);
+        self.search = search.max(32);
+        // Score candidates over the whole overlap, so a joint lands on
+        // samples that truly continue the previous segment instead of
+        // fluttering against it — the audible rasp at extreme tempos.
+        self.check = self.hop;
         self.hann = (0..self.win)
             .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / self.win as f32).cos())
             .collect();
@@ -165,21 +173,27 @@ impl TimeStretch {
         while d <= self.search as i64 {
             let cand = expected + d;
             if cand >= self.base as i64
-                && cand + CHECK as i64 <= end
+                && cand + self.check as i64 <= end
                 && reference >= self.base as i64
-                && reference + CHECK as i64 <= end
+                && reference + self.check as i64 <= end
             {
+                // Every channel votes: a joint that matches in mono
+                // can still tear the stereo image apart.
                 let mut score = 0.0f32;
-                for k in 0..CHECK as i64 {
-                    score += self.at((cand + k) as usize, 0)
-                        * self.at((reference + k) as usize, 0);
+                for k in 0..self.check as i64 {
+                    for c in 0..self.channels {
+                        score += self.at((cand + k) as usize, c)
+                            * self.at((reference + k) as usize, c);
+                    }
                 }
                 if score > best_score {
                     best_score = score;
                     best = cand;
                 }
             }
-            d += 1;
+            // Wide reaches stride over candidates; correlation peaks
+            // are broad next to a two-sample step.
+            d += if self.search > 256 { 2 } else { 1 };
         }
         best.max(0) as usize
     }

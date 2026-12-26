@@ -524,10 +524,12 @@ impl EqRuntime {
             self.speed = speed;
             self.speed_auto = auto;
             self.stretch.reset(self.states.len().max(1), speed as f64);
-            // Auto widens the window away from normal tempo, where a short
-            // window repeats too audibly; Free always uses the snappy one.
-            if auto && (speed - 1.).abs() > 0.08 {
-                self.stretch.configure(2048);
+            // Away from normal tempo a short window repeats audibly
+            // (the raspy flutter); both modes widen it there, and Auto
+            // also searches wider for joins that truly continue the
+            // waveform. Free keeps the tighter, snappier reach.
+            if (speed - 1.).abs() > 0.12 {
+                self.stretch.configure(2048, if auto { 1024 } else { 512 });
             }
         }
         let ver = self.shared.version.load(Ordering::Acquire);
