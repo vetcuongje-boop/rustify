@@ -24,6 +24,7 @@ pub enum Event {
     History(Option<Vec<RecentItem>>),
     Changed(Result<Option<String>, &'static str>),
     Picked(Option<String>),
+    PickedFiles(Vec<String>),
     Scanned(bool),
     Cache(Option<u64>),
     ArtistYear(String, Option<u32>),
@@ -171,8 +172,8 @@ impl Jobs {
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
         })
     }
-    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
-    pub fn image(&self, url: String, avatar: bool, full: bool) {
+    /// The file of a cover, whether it is missing for good, and whether it was at hand.
+    async fn cover_file(&self, url: &str) -> (Option<Vec<u8>>, bool, bool) {
         fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
             use std::path::Component;
             let raw = url.strip_prefix("rustify-cover:")?;
@@ -190,6 +191,36 @@ impl Jobs {
             }
             std::fs::read(&path).ok()
         }
+        if let Some(bytes) = local_cover_bytes(url).or_else(|| cover_cache::load(url)) {
+            return (Some(bytes), false, true);
+        }
+        let data = tokio::time::timeout(
+            Duration::from_secs(14),
+            self.api
+                .get_public_bytes(url, &[("User-Agent", "Spotify/1.3.14.3042")]),
+        )
+        .await;
+        let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
+        let data = data.ok().and_then(Result::ok);
+        if let Some(bytes) = &data {
+            cover_cache::store(url, bytes);
+        }
+        #[cfg(feature = "lab")]
+        let data = data.or_else(|| lab::fixture::image(url));
+        (data, gone, false)
+    }
+    /// Puts the file of a cover into `out`, for the lock screen.
+    #[cfg(target_os = "ios")]
+    pub fn cover_for_system(&self, url: String, out: Arc<std::sync::Mutex<Option<(String, Vec<u8>)>>>) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            if let Some(bytes) = j.cover_file(&url).await.0 {
+                *out.lock().unwrap_or_else(|e| e.into_inner()) = Some((url, bytes))
+            }
+        });
+    }
+    /// `full` keeps up to 1280 pixels instead of [`COVER_PX`].
+    pub fn image(&self, url: String, avatar: bool, full: bool) {
         let j = self.clone();
         tokio::spawn(async move {
             // The profile photo has its own slot, even while Home is fetching covers.
@@ -201,30 +232,23 @@ impl Jobs {
                 };
                 Some(slot)
             };
-            let (data, gone, cached) = if let Some(bytes) = local_cover_bytes(&url) {
-                (Some(bytes), false, true)
-            } else if let Some(bytes) = cover_cache::load(&url) {
-                (Some(bytes), false, true)
-            } else {
-                let data = tokio::time::timeout(
-                    Duration::from_secs(14),
-                    j.api
-                        .get_public_bytes(&url, &[("User-Agent", "Spotify/1.3.14.3042")]),
-                )
-                .await;
-                let gone = matches!(&data, Ok(Err(SpotifyError::Status { status: 404, .. })));
-                let data = data.ok().and_then(Result::ok);
-                if let Some(bytes) = &data {
-                    cover_cache::store(&url, bytes);
-                }
-                #[cfg(feature = "lab")]
-                let data = data.or_else(|| lab::fixture::image(&url));
-                (data, gone, false)
-            };
+            let (data, gone, cached) = j.cover_file(&url).await;
             let img = tokio::task::spawn_blocking(move || {
                 let data = data?;
                 let img = image::load_from_memory(&data).ok()?;
                 drop(data);
+                // Shown at most 512 points wide: resize first (the fast
+                // thumbnail path, not a full Lanczos pass over the original),
+                // then take the average colour and the blurred backdrop from
+                // the small image. Both are blurred or one pixel anyway, so
+                // this reads the same and skips two passes over the source.
+                // The big player at a scale of 2. Larger originals only cost memory.
+                let most = if full { 1280 } else { COVER_PX };
+                let img = if img.width().max(img.height()) > most {
+                    img.thumbnail(most, most)
+                } else {
+                    img
+                };
                 let avg = img.thumbnail_exact(1, 1).to_rgb8().get_pixel(0, 0).0;
                 let mut backdrop = img.thumbnail_exact(80, 80).blur(3.2).to_rgba8().into_raw();
                 // Lift dark covers and preserve the original hue under the contrast scrim.
@@ -234,13 +258,6 @@ impl Jobs {
                         *c = (l * 1.12 + (*c as f32 - l) * 1.62).clamp(0., 255.) as u8
                     }
                 }
-                // The big player at a scale of 2. Larger originals only cost memory.
-                let most = if full { 1280 } else { COVER_PX };
-                let img = if img.width().max(img.height()) > most {
-                    img.resize(most, most, image::imageops::FilterType::Lanczos3)
-                } else {
-                    img
-                };
                 Some((
                     img.width(),
                     img.height(),
@@ -303,6 +320,79 @@ impl Jobs {
     pub fn pick_folder(&self) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::Picked(native::pick_folder())));
+    }
+    pub fn pick_files(&self) {
+        #[cfg(target_os = "ios")]
+        {
+            // Presenting the picker must happen on the main thread, where
+            // press handling runs; the answer is collected on a worker.
+            rust_glass::pick_audio_files();
+            let j = self.clone();
+            tokio::task::spawn_blocking(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                if let Some(paths) = rust_glass::take_picked_files() {
+                    let _ = j.send(Event::PickedFiles(paths));
+                    break;
+                }
+            });
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            let j = self.clone();
+            tokio::task::spawn_blocking(move || {
+                let _ = j.send(Event::PickedFiles(native::pick_files()));
+            });
+        }
+    }
+    /// Copies picked files into the destination folder, then rescans every
+    /// folder so the new songs show up in local files.
+    pub fn import_files(&self, srcs: Vec<String>, dest: String, dirs: Vec<String>) {
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let dest_dir = PathBuf::from(&dest);
+            let _ = std::fs::create_dir_all(&dest_dir);
+            for s in &srcs {
+                let src = PathBuf::from(s);
+                let Some(ext) = src.extension().and_then(|e| e.to_str()) else {
+                    continue;
+                };
+                if ext.eq_ignore_ascii_case("zip") {
+                    extract_zip(&src, &dest_dir);
+                    continue;
+                }
+                if !["mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "mp4", "m4v"]
+                    .iter()
+                    .any(|x| ext.eq_ignore_ascii_case(x))
+                {
+                    continue;
+                }
+                let Some(name) = src.file_name() else { continue };
+                if src.parent() == Some(dest_dir.as_path()) {
+                    continue;
+                }
+                let mut target = dest_dir.join(name);
+                if target.exists() {
+                    let same = std::fs::metadata(&target).ok().map(|m| m.len())
+                        == std::fs::metadata(&src).ok().map(|m| m.len());
+                    if same {
+                        continue;
+                    }
+                    let stem = src.file_stem().and_then(|x| x.to_str()).unwrap_or("track");
+                    let mut n = 2;
+                    loop {
+                        let cand = dest_dir.join(format!("{stem} ({n}).{ext}"));
+                        if !cand.exists() {
+                            target = cand;
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+                let _ = std::fs::copy(&src, &target);
+            }
+            let paths: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+            let _ = j.send(Event::Scanned(local_files::scan_and_register(&paths).is_ok()));
+        });
     }
     pub fn cache(&self, clear: bool) {
         let j = self.clone();
@@ -527,20 +617,27 @@ async fn download_playlist_job(
         None => {
             let sp = SpClient::new(j.api.clone());
             let viewer = (!j.user.is_empty()).then_some(j.user.as_str());
-            let loaded = wait_or_cancel(
-                async {
-                    if uri == LIKED {
-                        load_liked_songs_for(&sp, &j.api, viewer).await
-                    } else {
-                        load_playlist_for(&sp, &j.api, uri, viewer).await
-                    }
-                },
-                cancel,
-            )
-            .await;
+            let loaded: Option<Result<OfflinePlaylist, SpotifyError>> =
+                if uri.starts_with("spotify:album:") {
+                    let pf = Pathfinder::new(j.api.clone());
+                    wait_or_cancel(load_album(&pf, uri), cancel)
+                        .await
+                        .map(|r| r.map(|a| OfflinePlaylist::from_album(&a)))
+                } else {
+                    let fut = async {
+                        if uri == LIKED {
+                            load_liked_songs_for(&sp, &j.api, viewer).await
+                        } else {
+                            load_playlist_for(&sp, &j.api, uri, viewer).await
+                        }
+                    };
+                    wait_or_cancel(fut, cancel)
+                        .await
+                        .map(|r| r.map(|p| OfflinePlaylist::from(&p)))
+                };
             match loaded {
                 None => return DownloadOutcome::Cancelled,
-                Some(Ok(page)) => OfflinePlaylist::from(&page),
+                Some(Ok(p)) => p,
                 Some(Err(e)) => return DownloadOutcome::Failed(download_error(&e)),
             }
         }
@@ -559,28 +656,46 @@ async fn download_playlist_job(
         0,
         total,
     ));
-    let sp = SpClient::new(j.api.clone());
-    for (idx, track_uri) in uris.iter().enumerate() {
+    // Four tracks at a time: a whole playlist lands in about a quarter of
+    // the time of the old one-by-one march, without flooding the CDN.
+    let mut done = 0usize;
+    for chunk in uris.chunks(4) {
         if cancel.load(Ordering::Relaxed) {
             return DownloadOutcome::Cancelled;
         }
-        if !cache.is_pinned(track_uri) {
-            let result = wait_or_cancel(download_track(&sp, cache, track_uri), cancel).await;
-            match result {
-                None => return DownloadOutcome::Cancelled,
-                Some(Err(e)) => {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for track_uri in chunk {
+            if cache.is_pinned(track_uri) {
+                continue;
+            }
+            let sp = SpClient::new(j.api.clone());
+            let cache = cache.clone();
+            let track_uri = track_uri.clone();
+            handles.push(tokio::spawn(async move {
+                download_track(&sp, &cache, &track_uri).await
+            }));
+        }
+        for handle in handles {
+            match handle.await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
                     if cancel.load(Ordering::Relaxed) {
                         return DownloadOutcome::Cancelled;
                     }
                     return DownloadOutcome::Failed(download_error(&e));
                 }
-                Some(Ok(())) => {}
+                Err(e) => {
+                    return DownloadOutcome::Failed(download_error(&SpotifyError::Io(
+                        std::io::Error::other(e.to_string()),
+                    )))
+                }
             }
         }
+        done = (done + chunk.len()).min(total);
         j.send(Event::DownloadProgress(
             playlist.uri.clone(),
             playlist.title.clone(),
-            idx + 1,
+            done,
             total,
         ));
     }
@@ -627,3 +742,248 @@ fn download_error(e: &SpotifyError) -> String {
 pub const VW: u32 = 288;
 pub const VH: u32 = 512;
 pub const FPS: f64 = 20.;
+
+
+/// Copies the audio entries of a zip archive flat into `dest`, so music
+/// that arrives zipped can be added like the files inside it. Entries are
+/// read through the central directory (sizes live there reliably); audio
+/// that is not stored or deflated, and anything past a few gigabytes in
+/// total, is skipped.
+fn extract_zip(src: &std::path::Path, dest: &std::path::Path) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = std::fs::File::open(src) else { return };
+    let Ok(len) = file.metadata().map(|m| m.len()) else { return };
+    if len < 22 {
+        return;
+    }
+    let u16le = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+    let u32le =
+        |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let tail_start = len.saturating_sub(65_557);
+    let tail_len = (len - tail_start) as usize;
+    let mut tail = vec![0u8; tail_len];
+    if file.seek(SeekFrom::Start(tail_start)).is_err() || file.read_exact(&mut tail).is_err() {
+        return;
+    }
+    let mut eocd = None;
+    for i in (0..tail_len.saturating_sub(21)).rev() {
+        if tail[i..].starts_with(&[0x50, 0x4b, 0x05, 0x06]) {
+            eocd = Some(i);
+            break;
+        }
+    }
+    let Some(e) = eocd else { return };
+    let cd_size = u32le(&tail, e + 12) as u64;
+    if cd_size == 0 || cd_size > 1 << 26 {
+        return;
+    }
+    let cd_off = u32le(&tail, e + 16) as u64;
+    if cd_off + cd_size > len || file.seek(SeekFrom::Start(cd_off)).is_err() {
+        return;
+    }
+    let mut cd = vec![0u8; cd_size as usize];
+    if file.read_exact(&mut cd).is_err() {
+        return;
+    }
+    let mut budget: u64 = 4 << 30;
+    let mut p = 0usize;
+    let mut seen = 0usize;
+    while p + 46 <= cd.len() && seen < 100_000 {
+        if !cd[p..].starts_with(&[0x50, 0x4b, 0x01, 0x02]) {
+            break;
+        }
+        seen += 1;
+        let method = u16le(&cd, p + 10);
+        let mut comp = u32le(&cd, p + 20) as u64;
+        let mut uncomp = u32le(&cd, p + 24) as u64;
+        let name_len = u16le(&cd, p + 28) as usize;
+        let extra_len = u16le(&cd, p + 30) as usize;
+        let comment_len = u16le(&cd, p + 32) as usize;
+        let mut local_off = u32le(&cd, p + 42) as u64;
+        let name_end = p + 46 + name_len;
+        if name_end > cd.len() {
+            break;
+        }
+        let extra_end = (name_end + extra_len).min(cd.len());
+        let extra = &cd[name_end..extra_end];
+        if comp == 0xFFFF_FFFF || uncomp == 0xFFFF_FFFF || local_off == 0xFFFF_FFFF {
+            zip64_sizes(extra, &mut uncomp, &mut comp, &mut local_off);
+        }
+        let raw_name = String::from_utf8_lossy(&cd[p + 46..name_end]).into_owned();
+        p = name_end + extra_len + comment_len;
+        let base = raw_name.rsplit('/').next().unwrap_or("").trim();
+        let Some(dot) = base.rfind('.') else { continue };
+        let ext = &base[dot + 1..];
+        if !["mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "mp4", "m4v"]
+            .iter()
+            .any(|x| ext.eq_ignore_ascii_case(x))
+        {
+            continue;
+        }
+        if budget == 0 {
+            break;
+        }
+        if file.seek(SeekFrom::Start(local_off)).is_err() {
+            continue;
+        }
+        let mut lh = [0u8; 30];
+        if file.read_exact(&mut lh).is_err() || !lh.starts_with(&[0x50, 0x4b, 0x03, 0x04]) {
+            continue;
+        }
+        let lname = u16::from_le_bytes([lh[26], lh[27]]) as usize;
+        let lextra = u16::from_le_bytes([lh[28], lh[29]]) as usize;
+        if file
+            .seek(SeekFrom::Start(local_off + 30 + lname as u64 + lextra as u64))
+            .is_err()
+        {
+            continue;
+        }
+        let Some(target) = zip_target(dest, base, uncomp) else { continue };
+        let Ok(mut out) = std::fs::File::create(&target) else { continue };
+        let written = match method {
+            0 => std::io::copy(&mut (&mut file).take(comp.min(budget)), &mut out),
+            8 => {
+                let mut dec = flate2::read::DeflateDecoder::new((&mut file).take(comp));
+                std::io::copy(&mut dec.take(budget), &mut out)
+            }
+            _ => continue,
+        };
+        match written {
+            Ok(n) => budget = budget.saturating_sub(n),
+            Err(_) => {
+                let _ = std::fs::remove_file(&target);
+            }
+        }
+    }
+}
+
+fn zip64_sizes(extra: &[u8], uncomp: &mut u64, comp: &mut u64, off: &mut u64) {
+    let mut q = 0usize;
+    while q + 4 <= extra.len() {
+        let id = u16::from_le_bytes([extra[q], extra[q + 1]]);
+        let size = u16::from_le_bytes([extra[q + 2], extra[q + 3]]) as usize;
+        let body = &extra[q + 4..(q + 4 + size).min(extra.len())];
+        if id == 1 {
+            let mut at = 0usize;
+            for cur in [&mut *uncomp, &mut *comp, &mut *off] {
+                if *cur == 0xFFFF_FFFF && at + 8 <= body.len() {
+                    *cur = u64::from_le_bytes(body[at..at + 8].try_into().unwrap());
+                    at += 8;
+                }
+            }
+        }
+        q += 4 + size;
+    }
+}
+
+/// Where a zip entry lands: flat in `dest`, skipping an identical file
+/// already there and numbering collisions the usual way.
+fn zip_target(dest: &std::path::Path, base: &str, size: u64) -> Option<std::path::PathBuf> {
+    let target = dest.join(base);
+    if !target.exists() {
+        return Some(target);
+    }
+    if std::fs::metadata(&target).map(|m| m.len()).ok() == Some(size) {
+        return None;
+    }
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) => (s, e),
+        None => (base, ""),
+    };
+    for n in 2..1000 {
+        let cand = dest.join(format!("{stem} ({n}).{ext}"));
+        if !cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod zip_tests {
+    use super::extract_zip;
+    use std::io::Write;
+
+    fn le16(v: &mut Vec<u8>, x: u16) {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    fn le32(v: &mut Vec<u8>, x: u32) {
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+
+    fn build(entries: &[(&str, u16, &[u8], &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, method, stored, raw) in entries {
+            let off = out.len() as u32;
+            let nb = name.as_bytes();
+            le32(&mut out, 0x0403_4b50);
+            le16(&mut out, 20);
+            le16(&mut out, 0);
+            le16(&mut out, *method);
+            le16(&mut out, 0);
+            le16(&mut out, 0);
+            le32(&mut out, 0);
+            le32(&mut out, stored.len() as u32);
+            le32(&mut out, raw.len() as u32);
+            le16(&mut out, nb.len() as u16);
+            le16(&mut out, 0);
+            out.extend_from_slice(nb);
+            out.extend_from_slice(stored);
+            le32(&mut central, 0x0201_4b50);
+            le16(&mut central, 20);
+            le16(&mut central, 20);
+            le16(&mut central, 0);
+            le16(&mut central, *method);
+            le16(&mut central, 0);
+            le16(&mut central, 0);
+            le32(&mut central, 0);
+            le32(&mut central, stored.len() as u32);
+            le32(&mut central, raw.len() as u32);
+            le16(&mut central, nb.len() as u16);
+            le16(&mut central, 0);
+            le16(&mut central, 0);
+            le16(&mut central, 0);
+            le16(&mut central, 0);
+            le32(&mut central, 0);
+            le32(&mut central, off);
+            central.extend_from_slice(nb);
+        }
+        let cd_off = out.len() as u32;
+        out.extend_from_slice(&central);
+        le32(&mut out, 0x0605_4b50);
+        le16(&mut out, 0);
+        le16(&mut out, 0);
+        le16(&mut out, entries.len() as u16);
+        le16(&mut out, entries.len() as u16);
+        le32(&mut out, central.len() as u32);
+        le32(&mut out, cd_off);
+        le16(&mut out, 0);
+        out
+    }
+
+    #[test]
+    fn zip_extracts_audio_flat() {
+        let raw_flac = b"fLaC".repeat(400);
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&raw_flac).unwrap();
+        let packed_flac = enc.finish().unwrap();
+        let mp3 = b"ID3-".repeat(50);
+        let bytes = build(&[
+            ("sub/song.mp3", 0, &mp3, &mp3),
+            ("big.flac", 8, &packed_flac, &raw_flac),
+            ("notes.txt", 0, b"hello", b"hello"),
+        ]);
+        let dir = std::env::temp_dir().join(format!("rustify-zip-test-{}", std::process::id()));
+        let dest = dir.join("out");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dest).unwrap();
+        let src = dir.join("in.zip");
+        std::fs::write(&src, &bytes).unwrap();
+        extract_zip(&src, &dest);
+        assert_eq!(std::fs::read(dest.join("song.mp3")).unwrap(), mp3);
+        assert_eq!(std::fs::read(dest.join("big.flac")).unwrap(), raw_flac);
+        assert!(!dest.join("notes.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

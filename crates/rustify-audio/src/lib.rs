@@ -8,12 +8,15 @@ pub mod ogg;
 pub mod playback;
 #[cfg(target_os = "linux")]
 mod pulse;
+#[cfg(target_os = "ios")]
+pub mod session;
 mod spectrum;
+mod stretch;
 pub use spectrum::Spectrum;
 
 pub use eq::{EqShared, EQ_BANDS, EQ_FREQUENCIES, EQ_MAX_DB};
 pub use flac::decode_flac;
-pub use local::{decode_file, decode_file_bytes, probe_duration_ms, StreamDecoder};
+pub use local::{decode_file, decode_file_bytes, probe_duration_ms, probe_tags, StreamDecoder};
 pub use mix::{Blend, Curve, CurvePoint, EqBlend, FilterBlend, VolumeBlend};
 pub use ogg::{decode_ogg_vorbis, vorbis_info, DecodedAudio};
 pub use playback::Player;

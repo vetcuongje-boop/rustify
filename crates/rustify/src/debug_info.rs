@@ -59,7 +59,44 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
         format!("{}x{}, {state}", w.inner_size().width, w.inner_size().height)
     })));
     line("App zoom", format!("{:.0}%, {:.2} pixels per point in effect", zoom(extra.zoom) * 100., ctx.pixels_per_point));
-    line("Last frame", format!("UI {}, encode {}, GPU {}", ms(frame.last.ui_ms), ms(frame.last.encode_ms), known(frame.last.gpu_ms.map(ms))));
+    let interval = if frame.interval_ms > 0.0 {
+        format!("{} ({:.0} fps)", ms(frame.interval_ms), 1000.0 / frame.interval_ms)
+    } else {
+        "unknown".to_string()
+    };
+    line(
+        "Last frame",
+        format!(
+            "UI {}, encode {}, GPU {}, interval {}, acquire {}, upload {}, {:?}, {} kpx redrawn, {} kpx captured, {} passes",
+            ms(frame.last.ui_ms),
+            ms(frame.last.encode_ms),
+            known(frame.last.gpu_ms.map(ms)),
+            interval,
+            ms(frame.last.acquire_ms),
+            ms(frame.last.upload_ms),
+            frame.gpu.quality,
+            frame.gpu.redrawn_px / 1000,
+            frame.gpu.captured_px / 1000,
+            frame.gpu.passes
+        ),
+    );
+    line(
+        "Peak frame (2s)",
+        format!(
+            "UI {}, encode {}, GPU {}, interval {}, acquire {}, upload {}",
+            ms(frame.peak.ui_ms),
+            ms(frame.peak.encode_ms),
+            known(frame.peak.gpu_ms.map(ms)),
+            ms(frame.peak.interval_ms),
+            ms(frame.peak.acquire_ms),
+            ms(frame.peak.upload_ms)
+        ),
+    );
+    let limit = match extra.frame_interval() {
+        Some(d) => format!("{:.0} fps", 1.0 / d.as_secs_f64()),
+        None => "adaptive".to_string(),
+    };
+    line("Frame limit", limit);
     let backend = if audio.audio_backend.is_empty() { "nothing played yet" } else { audio.audio_backend };
     let device = if extra.output.is_some() { "chosen" } else { "default" };
     line("Audio", format!("{backend}, {device} device, quality {}", extra.audio_quality.label()));
@@ -119,6 +156,25 @@ fn system() -> System {
         ram_available: pages(all.PhysicalAvailable),
         ram_used: own_read.then_some(own.WorkingSetSize as u64),
         processes: all_read.then_some(all.ProcessCount as usize),
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn system() -> System {
+    let info = objc2_foundation::NSProcessInfo::processInfo();
+    let mut model = [0u8; 64];
+    let mut len = model.len();
+    // SAFETY: `len` is the size of the buffer, and the call puts the size of the value there.
+    let read = unsafe { libc::sysctlbyname(c"hw.machine".as_ptr(), model.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) } == 0;
+    let model = std::ffi::CStr::from_bytes_until_nul(&model).ok().and_then(|m| m.to_str().ok()).filter(|_| read);
+    System {
+        os: Some(format!("iOS {}", info.operatingSystemVersionString())),
+        cpu: model.map(str::to_owned),
+        ram: Some(info.physicalMemory()),
+        // An app is not told about anything but itself.
+        ram_available: None,
+        ram_used: None,
+        processes: None,
     }
 }
 

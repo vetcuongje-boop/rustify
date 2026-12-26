@@ -221,21 +221,33 @@ impl ScrollArea {
                 *ax = Axis::default();
                 continue;
             }
+            // Whether a finger moves the content, and if so whether it is still down.
+            let finger = ui.ctx.touch.moves(id);
             if wheel[a] != 0.0 {
-                ax.target -= wheel[a];
+                // Past the ends content follows a finger only part of the way.
+                let past = ax.target < 0.0 && wheel[a] > 0.0 || ax.target > max[a] && wheel[a] < 0.0;
+                ax.target -= if finger.is_some() && past { wheel[a] * 0.35 } else { wheel[a] };
                 s.last_move = ui.ctx.time;
                 ui.ctx.add_scroll_energy(wheel[a] * 0.004);
             }
             // Past the ends the target is pulled back, so it gives and returns.
             let over = ax.target - ax.target.clamp(0.0, max[a]);
-            if over != 0.0 {
+            if over != 0.0 && finger == Some(false) {
+                ui.ctx.touch.stop();
+            }
+            if over != 0.0 && finger != Some(true) {
                 ax.target = ax.target.clamp(0.0, max[a]) + rubber_band(over, limit);
                 let back = (-dt * 11.0).exp();
                 let o = ax.target - ax.target.clamp(0.0, max[a]);
                 ax.target = ax.target.clamp(0.0, max[a]) + if o.abs() < 0.4 { 0.0 } else { o * back };
                 ui.ctx.request_repaint();
             }
-            if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
+            if finger.is_some() && ax.offset.value != ax.target {
+                // Stays under the finger.
+                ax.offset.set(ax.target);
+                s.last_move = ui.ctx.time;
+                ui.ctx.request_repaint();
+            } else if ax.offset.step_within(ax.target, Tuning::new(0.17, 1.0), dt, POINTS) {
                 s.last_move = ui.ctx.time;
                 ui.ctx.request_repaint();
             }

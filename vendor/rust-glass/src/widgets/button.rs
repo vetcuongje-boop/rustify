@@ -200,14 +200,22 @@ impl Widget for Button<'_> {
         match (self.kind, on_glass) {
             (ButtonKind::Plain, _) => {
                 color = accent;
-                let a = gel.hover * 0.8 + gel.amount * 0.8;
-                let f = ui.surface.fill_color().fade(a);
-                ui.painter().fill(gel.rect, self.corner, f);
+                // A press is light, not shade: the resting fill stays put
+                // and the light comes from a white wash that deepens while
+                // held, with a breath of accent so the button feels awake.
+                let base = ui.surface.fill_color();
+                let mut p = ui.painter();
+                p.fill(gel.rect, self.corner, base.fade(gel.hover * 0.6));
+                let wash = 0.05 * gel.hover + 0.13 * gel.amount.max(0.0);
+                p.fill(gel.rect, self.corner, Color::white(wash));
+                if gel.amount > 0.01 {
+                    p.fill(gel.rect, self.corner, accent.fade(0.10 * gel.amount));
+                }
             }
             // Glass on glass muddies both. On a glass surface buttons are fills.
             (_, true) => {
                 let base = fill.unwrap_or(ui.surface.fill_color());
-                let lit = Color::white(0.05 * gel.hover + 0.08 * gel.amount.max(0.0));
+                let lit = Color::white(0.05 * gel.hover + 0.14 * gel.amount.max(0.0));
                 let mut p = ui.painter();
                 p.fill(gel.rect, self.corner, base);
                 p.fill(gel.rect, self.corner, lit);

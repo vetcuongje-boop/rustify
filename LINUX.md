@@ -221,7 +221,7 @@ Release metadata versions and the AUR source checksum can also be updated
 locally:
 
 ```sh
-python3 scripts/update-linux-packaging.py --version 0.1.8 \
+python3 scripts/update-linux-packaging.py --version 0.1.9 \
   --date 2026-12-23 --source-sha256 <sha256-of-tag-tarball>
 python3 scripts/generate-flatpak-sources.py
 ```

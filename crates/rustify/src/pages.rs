@@ -98,6 +98,7 @@ impl<'a> Head<'a> {
             Page::Album(a) => {
                 h.artists = &a.artists;
                 h.saves = Some(LibraryKind::Album);
+                h.download = Some(&a.uri);
                 h.rows.art = false;
                 h.facts = vec![a.year.clone(), count(a.tracks.len() as u64, "{count} song", "{count} songs"), long(a.total_ms)];
             }
@@ -285,7 +286,7 @@ impl Desk {
             }
             ScrollArea::new()
                 .id("page")
-                .height(ui.available_height())
+                .height(ui.available_height().max(60.))
                 .fade(fade.0, fade.1)
                 .insets(top_inset, insets.1)
                 .show(ui, |ui| {
@@ -386,11 +387,11 @@ impl Desk {
                 if !css::spotify() {
                     ui.space(8.)
                 }
-                let art = h.rows.art && ui.available_width() >= TIGHT;
+                let art = h.rows.art && self.covers_fit(ui);
                 self.rows(ui, Rows { art, order: order.as_deref(), ..h.rows });
             }
             _ => {
-                let art = h.rows.art && ui.available_width() >= TIGHT;
+                let art = h.rows.art && self.covers_fit(ui);
                 self.rows(ui, Rows { art, order: None, ..h.rows });
                 if let Page::Album(a) = p {
                     ui.space(16.);
@@ -399,14 +400,18 @@ impl Desk {
             }
         }
     }
+    /// Whether songs keep their covers. On a phone they do, and give up everything else.
+    pub fn covers_fit(&self, ui: &Ui) -> bool {
+        self.v.phone || ui.available_width() >= TIGHT
+    }
     fn playlist_sort_control(&mut self, ui: &mut Ui, uri: &str, liked: bool) -> PlaylistSortSetting {
         let current = self.playlist_sort_for(uri, liked);
         let choices: &[PlaylistSort] = if liked { &LIKED_SORTS } else { &PLAYLIST_SORTS };
         let labels: Vec<&str> = choices.iter().map(|k| playlist_sort_label(*k, liked)).collect();
         let mut idx = choices.iter().position(|k| *k == current.key).unwrap_or(0);
-        let flat = css::spotify();
+        let flat = css::spotify() && !self.v.phone;
         // There it stands at the end of the line of buttons above.
-        let a = if flat { self.v.head_actions } else { row(ui, 38.) };
+        let a = if flat { self.v.head_actions } else { row(ui, if css::spotify() { 46. } else { 38. }) };
         self.v.head_actions = a;
         let combo_w = if flat { 176. } else { (a.width() * 0.4).clamp(150., 240.) };
         let combo = if flat { sub(a, a.width() - combo_w - 38., 11., combo_w, 34.) } else { sub(a, 0., 2., combo_w, 34.) };
@@ -650,7 +655,9 @@ impl Desk {
             let pill_w = ui.ctx.measure(&label, 14., Weight::Semibold).x + 51.;
             let words = !flat && a.width() >= x + pill_w + 48.;
             let icon_only = !words && a.width() >= x + 44. + 40. + 4.;
-            if words || icon_only {
+            // On a phone the words are the first thing to go; the download
+            // button itself always stays.
+            if words || icon_only || self.v.phone {
                 let w = if words { pill_w.max(96.) } else { side };
                 let pressed = if flat {
                     download_button(ui, "download", mid(x, side, side), state)
@@ -693,7 +700,7 @@ impl Desk {
     fn some_rows(&mut self, ui: &mut Ui, list: Rows, few: usize) {
         let (all, key) = (list.tracks.len(), format!("{:?}", self.route));
         let open = self.v.opened.contains(&key);
-        let art = ui.available_width() >= TIGHT;
+        let art = self.covers_fit(ui);
         self.rows(ui, Rows { limit: if open { usize::MAX } else { few }, art, ..list });
         if all > few {
             ui.space(8.);
@@ -765,12 +772,16 @@ impl Desk {
         if play(ui, "play", sub(c, 0., 0., 44., 44.), self.playing(&e.uri), on && self.audio.audio_loading) {
             if on { self.toggle() } else { self.single(&t) }
         }
-        if pill(ui, "queue", sub(c, 58., 4., 134., 36.), tr("Add to queue"), Some(Icon::Queue), false) {
+        // The words give way next to the cover on a phone.
+        let words = w >= 276.;
+        let queue = if words { pill(ui, "queue", sub(c, 58., 4., 134., 36.), tr("Add to queue"), Some(Icon::Queue), false) } else { icon(ui, "queue", sub(c, 54., 2., 40., 40.), Icon::Queue, tr("Add to queue"), false) };
+        if queue {
             self.queue_track_active(&t, false);
             ui.ctx.toast(Some(Icon::Check), tr("Added to queue"))
         }
-        self.heart(ui, "like", sub(c, 198., 4., 36., 36.), &t, 1.);
-        if icon(ui, "more", sub(c, 236., 2., 40., 40.), Icon::Ellipsis, tr("More options"), false) {
+        let x = if words { 198. } else { 96. };
+        self.heart(ui, "like", sub(c, x, 4., 36., 36.), &t, 1.);
+        if icon(ui, "more", sub(c, x + 38., 2., 40., 40.), Icon::Ellipsis, tr("More options"), false) {
             self.popup(ui.ctx, Menu::track(t, None))
         }
         ui.space(20.);
@@ -1092,7 +1103,7 @@ impl Desk {
                     section_title(ui, tr("All songs"));
                     ui.space(8.);
                     self.v.search_list = Some((ListKind::Tracks, ui.next_pos().y));
-                    let art = ui.available_width() >= TIGHT;
+                    let art = self.covers_fit(ui);
                     self.rows(
                         ui,
                         Rows {
@@ -1115,7 +1126,7 @@ impl Desk {
                 section_title(ui, tr("Tracks"));
                 ui.space(8.);
                 self.v.search_list = Some((ListKind::Tracks, ui.next_pos().y));
-                let art = ui.available_width() >= TIGHT;
+                let art = self.covers_fit(ui);
                 self.rows(
                     ui,
                     Rows {
@@ -1347,7 +1358,8 @@ impl Desk {
             let line = !flat || matches!(d.route, Route::Recents(_));
             let (x, y, weight) = (if flat { 76. } else { 72. }, if line { 10. } else { 21. }, if flat { Weight::Bold } else { Weight::Semibold });
             let w = w + 72. - x;
-            text(ui, sub(b, x, y, w, 22.), item_title(&c.uri, &c.title), if flat { 14. } else { 15. }, weight, if on { accent_color() } else { WHITE });
+            let title = item_title(&c.uri, &c.title);
+            text(ui, sub(b, x, y, w, 22.), if title.is_empty() { tr("Untitled") } else { title }, if flat { 14. } else { 15. }, weight, if on { accent_color() } else { WHITE });
             if line {
                 text(ui, sub(b, x, 33., w, 19.), &i18n::subtitle(&strip_html(&c.subtitle)), 13., Weight::Regular, MUTED)
             }
@@ -1409,9 +1421,7 @@ impl Desk {
                 let area = ui.allocate(vec2(content + bleed.0 + bleed.1, view.height()));
                 for (i, c) in cards.iter().enumerate() {
                     let b = sub(area, bleed.0 + i as f32 * (w + gap), pad, w, w + 46.);
-                    if b.intersects(&ui.clip) {
-                        self.tile(ui, i, b, c, self.card_target(c))
-                    }
+                    self.tile(ui, i, b, c, self.card_target(c))
                 }
             });
             let x = scroll_offset(ui, "strip").x;
@@ -1664,6 +1674,23 @@ impl Desk {
             let q = q.clone();
             self.extra.remember(&q);
             self.remember_history(recent_item_from_card(c));
+        }
+        if c.track.is_none() && rustify_core::local_files::is_local_uri(&c.uri) {
+            // A local song in Recents or search has no page to open; play it
+            // straight from the registry by its URI.
+            if self.current(&c.uri) {
+                self.toggle()
+            } else {
+                let t = Track {
+                    uri: c.uri.clone(),
+                    title: item_title(&c.uri, &c.title).to_string(),
+                    artist_names: c.subtitle.clone(),
+                    art: c.art.clone(),
+                    ..Track::default()
+                };
+                self.single(&t);
+            }
+            return;
         }
         if let Some(t) = &c.track {
             if self.current(&t.uri) {

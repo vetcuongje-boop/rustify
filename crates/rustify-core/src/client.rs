@@ -16,6 +16,7 @@ pub const SPOTIFY_USER_AGENT: &str = SPOTIFY_UA;
 #[derive(Clone)]
 pub struct ApiClient {
     http: reqwest::Client,
+    http_fast: reqwest::Client,
     token: String,
     session: Option<AuthSession>,
 }
@@ -24,6 +25,7 @@ impl ApiClient {
     pub fn new(token: &str) -> Self {
         Self {
             http: build_http(),
+            http_fast: build_http_fast(),
             token: token.to_string(),
             session: None,
         }
@@ -32,6 +34,7 @@ impl ApiClient {
     pub fn from_session(session: &AuthSession) -> Self {
         Self {
             http: build_http(),
+            http_fast: build_http_fast(),
             token: String::new(),
             session: Some(session.clone()),
         }
@@ -75,10 +78,16 @@ impl ApiClient {
         }
     }
 
+    /// The fast-lane client (45 s total timeout, short connect timeout)
+    /// behind `get_json`/`get_with_headers`.
+    pub fn http_fast(&self) -> &reqwest::Client {
+        &self.http_fast
+    }
+
     pub async fn get_json(&self, url: &str) -> Result<Value, SpotifyError> {
         let resp = self
             .send_auth(|token| {
-                self.http
+                self.http_fast
                     .get(url)
                     .header(AUTHORIZATION, format!("Bearer {token}"))
                     .header(ACCEPT, "application/json")
@@ -97,7 +106,7 @@ impl ApiClient {
     pub async fn get_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>, SpotifyError> {
         let resp = self
             .send_auth(|token| {
-                let mut req = self.http
+                let mut req = self.http_fast
                     .get(url)
                     .header(AUTHORIZATION, format!("Bearer {token}"))
                     .header(USER_AGENT, SPOTIFY_UA)
@@ -178,6 +187,13 @@ impl ApiClient {
         let resp = req.send().await?;
         decode_bytes(resp).await
     }
+}
+
+fn build_http_fast() -> reqwest::Client {
+    crate::proxy::fast_builder()
+        .user_agent(SPOTIFY_UA)
+        .build()
+        .unwrap_or_else(|_| build_http())
 }
 
 fn build_http() -> reqwest::Client {

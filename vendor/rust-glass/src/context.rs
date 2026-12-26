@@ -172,6 +172,35 @@ struct Hit {
     scroll: u8,
 }
 
+/// The topmost widget at `p`, and the scroll areas that a wheel moves there on each axis.
+fn under(hits: &[Hit], layers: &[Layer], p: Vec2) -> (Option<Hit>, [Option<Id>; 2]) {
+    type Best = Option<((Order, u64, usize), Hit)>;
+    let mut best: Best = None;
+    let mut best_scroll: [Best; 2] = [None; 2];
+    for (i, h) in hits.iter().enumerate() {
+        if !h.rect.contains(p) {
+            continue;
+        }
+        let l = &layers[h.layer];
+        let k = (l.order, l.z, i);
+        if h.scroll == 0 {
+            if best.as_ref().is_none_or(|b| k > b.0) {
+                best = Some((k, *h));
+            }
+            continue;
+        }
+        for (axis, slot) in best_scroll.iter_mut().enumerate() {
+            if h.scroll & (1 << axis) != 0 && slot.as_ref().is_none_or(|b| k > b.0) {
+                *slot = Some((k, *h));
+            }
+        }
+    }
+    // A scroll area below an opaque layer does not scroll.
+    let top = best.map(|(k, _)| (k.0, k.1));
+    let scrolls = best_scroll.map(|s| s.filter(|(k, _)| top.is_none_or(|t| (k.0, k.1) >= t)).map(|(_, h)| h.id));
+    (best.map(|b| b.1), scrolls)
+}
+
 struct Layer {
     id: Id,
     order: Order,
@@ -217,6 +246,9 @@ pub enum HostCommand {
     Copy(String),
     /// Open a web address in the default browser.
     OpenUrl(String),
+    /// Ask the host to rotate the window (iOS only): 0 follows the device,
+    /// 1 is portrait, 2 is landscape.
+    SetOrientation(u32),
     /// Close the window and end [`run`](crate::run).
     Close,
     /// Hide the window. The app keeps running and can show it again.
@@ -275,6 +307,9 @@ pub struct Context {
     pub frame: u64,
     /// The window, in points. Its top left corner is `(0, 0)`.
     pub screen: Rect,
+    /// The part of [`Self::screen`] that no camera, rounded corner or system bar covers. All of
+    /// it on a desktop.
+    pub safe: Rect,
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
     /// Color behind everything.
@@ -329,6 +364,9 @@ pub struct Context {
     morphs: HashMap<Id, Morph>,
     /// Drawing a lifted drag copy: register no hits, focus targets or scroll areas.
     pub(crate) ghost: bool,
+    pub(crate) touch: crate::touch::Touch,
+    /// What the display keeps for itself at the left, top, right and bottom, in points.
+    pub(crate) insets: [f32; 4],
 }
 
 /// A widget's state, with the frame and time it was last used.
@@ -373,6 +411,7 @@ impl Context {
             dt: 0.0,
             frame: 0,
             screen: Rect::default(),
+            safe: Rect::default(),
             pixels_per_point: 1.0,
             clear_color: Color::gray(0.85),
             quality: crate::Quality::Auto,
@@ -413,6 +452,8 @@ impl Context {
             drag: None,
             morphs: HashMap::new(),
             ghost: false,
+            touch: Default::default(),
+            insets: [0.0; 4],
         }
     }
 
@@ -422,17 +463,31 @@ impl Context {
     /// the start, with the input `events`. The window host and
     /// [`Headless`](crate::headless::Headless) call it for you.
     pub fn begin_frame(&mut self, size: Vec2, ppp: f32, time: f64, events: &[Event]) {
-        // A long idle gap must not turn into one huge animation step.
-        self.dt = ((time - self.time) as f32).clamp(0.0, 1.0 / 24.0);
+        let fingers = self.touch_events(events, time);
+        let events = fingers.as_deref().unwrap_or(events);
+        // Springs use the exact damped-oscillator solution, so a long step is
+        // stable; clamping at 1/24s instead made every animation run in slow
+        // motion whenever the real frame rate fell below 24 (a popup that
+        // should open in half a second took seconds on a busy phone). Keep
+        // the wall clock honest down to 4 fps; past that the exact solution
+        // simply settles in one step, which is what an idle gap wants anyway.
+        self.dt = ((time - self.time) as f32).clamp(0.0, 0.25);
         self.time = time;
         self.frame += 1;
         self.pixels_per_point = ppp;
         self.screen = Rect::from_min_size(Vec2::ZERO, size);
+        let [left, top, right, bottom] = self.insets;
+        self.safe = Rect { min: vec2(left, top), max: size - vec2(right, bottom) };
         self.cursor = Cursor::Default;
         self.repaint = false;
         self.relayout = false;
         self.repaint_at = None;
         self.hidden = 0;
+        match self.touch.next(time) {
+            Some(0.0) => self.repaint = true,
+            Some(wait) => self.repaint_at = Some(time + wait),
+            None => {}
+        }
         self.ime_area = None;
         self.reveal_rect = None;
         self.input.begin(events, time);
@@ -455,40 +510,9 @@ impl Context {
         self.hovered = None;
         self.scroll_target = [None; 2];
         if let Some(p) = self.input.pointer {
-            let key = |h: &Hit, i: usize| {
-                let l = &self.layers[h.layer];
-                (l.order, l.z, i)
-            };
-            type Best = Option<((Order, u64, usize), Hit)>;
-            let mut best: Best = None;
-            let mut best_scroll: [Best; 2] = [None; 2];
-            for (i, h) in self.prev_hits.iter().enumerate() {
-                if !h.rect.contains(p) {
-                    continue;
-                }
-                let k = key(h, i);
-                if h.scroll == 0 {
-                    if best.as_ref().is_none_or(|b| k > b.0) {
-                        best = Some((k, *h));
-                    }
-                    continue;
-                }
-                for (axis, slot) in best_scroll.iter_mut().enumerate() {
-                    if h.scroll & (1 << axis) != 0 && slot.as_ref().is_none_or(|b| k > b.0) {
-                        *slot = Some((k, *h));
-                    }
-                }
-            }
-            // A scroll area below an opaque layer does not scroll.
-            let top = best.map(|(k, _)| (k.0, k.1));
-            for (axis, s) in best_scroll.iter().enumerate() {
-                if let Some((ks, s)) = s
-                    && top.is_none_or(|t| (ks.0, ks.1) >= t)
-                {
-                    self.scroll_target[axis] = Some(s.id);
-                }
-            }
-            if let Some((_, h)) = best {
+            let (best, scrolls) = under(&self.prev_hits, &self.layers, p);
+            self.scroll_target = scrolls;
+            if let Some(h) = best {
                 self.hovered = Some(h.id);
                 if self.input.pressed {
                     if h.sense != Sense::Hover {
@@ -500,6 +524,11 @@ impl Context {
                     self.layers[h.layer].z = z;
                 }
             }
+        }
+        // The finger may have left what it scrolls, or be up.
+        if let Some((axis, id)) = self.touch.target() {
+            self.scroll_target = [None; 2];
+            self.scroll_target[axis] = Some(id);
         }
         if self.input.pressed {
             self.focus_by_key = false;
@@ -852,6 +881,8 @@ impl Context {
             || (sense != Sense::Hover && self.access_requested(id, &Action::Click));
         let pointer_click = match sense {
             Sense::Hover => false,
+            // A finger that goes down may be about to scroll.
+            Sense::Press if self.touch.used => held && self.input.released && hovered,
             Sense::Press => held && self.input.pressed,
             Sense::Click | Sense::Drag => held && self.input.released && hovered,
         };
@@ -946,6 +977,19 @@ impl Context {
             if x && self.scroll_target[0] == Some(id) { s.x } else { 0.0 },
             if y && self.scroll_target[1] == Some(id) { s.y } else { 0.0 },
         )
+    }
+
+    /// Returns `true` if the last input came from a finger, which cannot hover.
+    pub fn touched(&self) -> bool {
+        self.touch.used
+    }
+    /// The scroll area of the last frame that moves along `axis` at `p`.
+    pub(crate) fn scrolls_at(&self, p: Vec2, axis: usize) -> Option<Id> {
+        under(&self.hits, &self.layers, p).1[axis]
+    }
+    /// What the widget at `p` in the last frame reacts to.
+    pub(crate) fn pressed_sense(&self, p: Vec2) -> Option<Sense> {
+        under(&self.hits, &self.layers, p).0.map(|h| h.sense)
     }
 
     /// Returns `true` while `id` is being pressed or dragged.

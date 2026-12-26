@@ -13,15 +13,17 @@ pub enum Language {
     Polish,
     German,
     Spanish,
+    Vietnamese,
 }
 
 impl Language {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::English,
         Self::Russian,
         Self::Polish,
         Self::German,
         Self::Spanish,
+        Self::Vietnamese,
     ];
 
     /// Name shown in the language picker, always in that language.
@@ -32,6 +34,7 @@ impl Language {
             Self::Polish => "Polski",
             Self::German => "Deutsch",
             Self::Spanish => "Español",
+            Self::Vietnamese => "Tiếng Việt",
         }
     }
 
@@ -42,6 +45,7 @@ impl Language {
             Self::Polish => 2,
             Self::German => 3,
             Self::Spanish => 4,
+            Self::Vietnamese => 5,
         }
     }
 
@@ -61,6 +65,7 @@ impl Language {
             "pl" => Self::Polish,
             "de" => Self::German,
             "es" | "ca" | "gl" => Self::Spanish,
+            "vi" => Self::Vietnamese,
             _ => Self::English,
         }
     }
@@ -82,6 +87,7 @@ impl Language {
                 0x15 => Self::Polish,
                 0x07 => Self::German,
                 0x0a => Self::Spanish,
+                0x2a => Self::Vietnamese,
                 _ => Self::English,
             };
         }
@@ -101,7 +107,12 @@ impl Language {
                         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
                         .unwrap_or_default()
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "ios")]
+                {
+                    let all = objc2_foundation::NSLocale::preferredLanguages();
+                    all.firstObject().map(|l| l.to_string()).unwrap_or_default()
+                }
+                #[cfg(not(any(target_os = "macos", target_os = "ios")))]
                 String::new()
             } else {
                 env
@@ -118,12 +129,14 @@ fn catalog(lang: Language) -> Option<&'static Catalog> {
     static PL: OnceLock<Catalog> = OnceLock::new();
     static DE: OnceLock<Catalog> = OnceLock::new();
     static ES: OnceLock<Catalog> = OnceLock::new();
+    static VI: OnceLock<Catalog> = OnceLock::new();
     let (cell, a, b) = match lang {
         Language::English => return None,
         Language::Russian => (&RU, include_str!("ru_a.json"), include_str!("ru_b.json")),
         Language::Polish => (&PL, include_str!("pl_a.json"), include_str!("pl_b.json")),
         Language::German => (&DE, include_str!("de_a.json"), include_str!("de_b.json")),
         Language::Spanish => (&ES, include_str!("es_a.json"), include_str!("es_b.json")),
+        Language::Vietnamese => (&VI, include_str!("vi_a.json"), include_str!("vi_b.json")),
     };
     Some(cell.get_or_init(|| {
         let mut map: Catalog = serde_json::from_str(a).expect("language catalog a");
@@ -195,7 +208,7 @@ pub fn format_count(n: u64) -> String {
         Language::English => text,
         // Spanish and Polish leave four-digit numbers ungrouped.
         Language::Spanish | Language::Polish if n < 10_000 => n.to_string(),
-        Language::German | Language::Spanish => text.replace(',', "."),
+        Language::German | Language::Spanish | Language::Vietnamese => text.replace(',', "."),
         Language::Russian | Language::Polish => text.replace(',', "\u{a0}"),
     }
 }
@@ -234,6 +247,7 @@ mod tests {
         assert_eq!(Language::from_locale("pl-PL"), Language::Polish);
         assert_eq!(Language::from_locale("de_DE"), Language::German);
         assert_eq!(Language::from_locale("es_ES"), Language::Spanish);
+        assert_eq!(Language::from_locale("vi_VN"), Language::Vietnamese);
         assert_eq!(Language::from_locale("en_US"), Language::English);
         assert_eq!(Language::from_locale("ja_JP"), Language::English);
     }
@@ -242,6 +256,7 @@ mod tests {
     fn native_names_and_indices_round_trip() {
         assert_eq!(Language::Russian.native_name(), "Русский");
         assert_eq!(Language::Polish.native_name(), "Polski");
+        assert_eq!(Language::Vietnamese.native_name(), "Tiếng Việt");
         for (i, language) in Language::ALL.into_iter().enumerate() {
             assert_eq!(language.index(), i);
             assert_eq!(Language::from_index(i), language);
@@ -327,6 +342,9 @@ mod tests {
         assert_eq!(lookup(Language::Polish, "Language"), Some("Język"));
         assert_eq!(lookup(Language::German, "Settings"), Some("Einstellungen"));
         assert_eq!(lookup(Language::Spanish, "Settings"), Some("Ajustes"));
+        assert_eq!(lookup(Language::Vietnamese, "Settings"), Some("Cài đặt"));
+        assert_eq!(lookup(Language::Vietnamese, "Language"), Some("Ngôn ngữ"));
+        assert_eq!(lookup(Language::Vietnamese, "Sign out"), Some("Đăng xuất"));
         let map = catalog(Language::Russian).expect("catalog");
         assert_eq!(
             map["Welcome to Rustify"],

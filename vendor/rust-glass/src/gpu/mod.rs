@@ -31,9 +31,9 @@ const MAX_PASSES: u64 = 64;
 const HALF_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Glass blurred by at least this many pixels has a smooth inside, drawn at
 /// half resolution.
-const HALF_BLUR: f32 = 6.0;
+const HALF_BLUR: f32 = 4.0;
 /// The inside must be at least this large in pixels on both axes.
-const HALF_MIN: f32 = 64.0;
+const HALF_MIN: f32 = 48.0;
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
 
@@ -101,7 +101,11 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
-        let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        // Only the frame statistics need it. Where the adapter has no such
+        // feature the intersection below leaves it out, and the host feeds
+        // frame-time estimates instead (see `note_frame_estimate`).
+        let wanted = wgpu::Features::TIMESTAMP_QUERY;
+        let features = adapter.features() & wanted;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
@@ -152,7 +156,8 @@ pub enum Quality {
     /// most: glass costs by the pixels it covers.
     Reduced,
     /// The least work: no shadow, no rainbow edges, no light spilled onto
-    /// edges, and blur read with plain filtering.
+    /// edges, and the backdrop read sharp instead of blurred, which skips
+    /// the blur chain entirely.
     Low,
 }
 
@@ -814,6 +819,9 @@ pub struct Renderer {
     infos: wgpu::Buffer,
     readbacks: Vec<Readback>,
     timing: Option<Timing>,
+    /// Pixels of the last frame's render target, to tell a large redraw
+    /// from a small one.
+    last_pixels: u64,
     grid: Grid,
     damage: Damage,
     full_redraw: bool,
@@ -910,7 +918,8 @@ impl Renderer {
         let atlas_layout = layout("atlas", &[texture(0, fr), texture(1, fr)]);
         let image_layout = layout("image", &[texture(0, fr)]);
         let backdrop_layout = layout("backdrop", &[texture(0, fr)]);
-        let blur_layout = layout("blur", &[texture(0, fr), sampler_entry(1, fr)]);
+        let blur_layout =
+            layout("blur", &[texture(0, fr), sampler_entry(1, fr), uniform(2, fr, false)]);
         let stats_layout = layout(
             "stats",
             &[
@@ -1032,7 +1041,8 @@ impl Renderer {
             })
         };
         use wgpu::BufferUsages as U;
-        let globals = buffer("globals", std::mem::size_of::<Globals>() as u64, U::UNIFORM | U::COPY_DST);
+        // Padded to 64: the WGSL uniform struct rounds up past its vec3 tail.
+        let globals = buffer("globals", (std::mem::size_of::<Globals>() as u64).next_multiple_of(64), U::UNIFORM | U::COPY_DST);
         let shapes = Growable::new(&device, "shapes", 2048 * std::mem::size_of::<ShapeInst>() as u64);
         let glasses = Growable::new(&device, "glasses", 128 * std::mem::size_of::<GlassInst>() as u64);
         let gshapes = Growable::new(&device, "gshapes", 256 * std::mem::size_of::<GShapeInst>() as u64);
@@ -1133,6 +1143,7 @@ impl Renderer {
             quality: Quality::Auto,
             auto: AutoQuality::default(),
             frame_stats: FrameStats::default(),
+            last_pixels: 0,
         };
         r.add_image(1, 1, &[255; 4]);
         r
@@ -1402,6 +1413,12 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                // The present copy samples the scene scaled to the surface, so
+                // it needs to know the scene's visible size.
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.globals.as_entire_binding(),
+                },
             ],
         })
     }
@@ -1501,12 +1518,12 @@ impl Renderer {
     #[cfg(test)]
     fn plan(data: &DrawData, screen: Px, grid: &mut Grid) -> Plan {
         let mut plan = Plan::default();
-        Self::plan_into(data, screen, grid, &mut plan);
+        Self::plan_into(data, screen, grid, &mut plan, false);
         plan
     }
 
     /// Plans into `plan`, reusing what it holds from the last frame.
-    fn plan_into(data: &DrawData, screen: Px, grid: &mut Grid, plan: &mut Plan) {
+    fn plan_into(data: &DrawData, screen: Px, grid: &mut Grid, plan: &mut Plan, sharp: bool) {
         grid.reset(screen);
         let Plan { passes, shapes, pass_shapes, spare } = plan;
         for mut p in passes.drain(..) {
@@ -1574,6 +1591,9 @@ impl Renderer {
                     let (lod, reach) = glass_reach(g, &b, probe != u32::MAX, data.ppp);
                     let reads = b.grow(reach).intersect(&screen);
                     let first = first_level(g, data.probes.get(probe as usize).map(|p| p.1));
+                    // At the lowest step the blur chain costs more than it
+                    // shows: reading the sharp capture skips every level.
+                    let (lod, first) = if sharp { (0, 0) } else { (lod, first) };
                     pass.glass.push(GlassUse { index, probe, drawn, reads, lod, first });
                 }
             }
@@ -1631,6 +1651,20 @@ impl Renderer {
         &self.stats_out
     }
 
+    /// Feeds the automatic quality step with a whole-frame time measured
+    /// by the host (the interval between frames minus the CPU work), for
+    /// GPUs that cannot time their own frames. A redraw of a small part
+    /// says little about the rest of the window, so it is ignored, and so
+    /// is every call once real timestamps are available.
+    pub fn note_frame_estimate(&mut self, ms: f32) {
+        if self.timing.is_some() || self.quality != Quality::Auto {
+            return;
+        }
+        if self.frame_stats.redrawn_px * 4 > self.last_pixels.max(1) && self.auto.feed(ms) {
+            self.damage.valid = false;
+        }
+    }
+
     /// Draws every frame in full when `on`, as `RUST_GLASS_FULL_REDRAW=1`
     /// does, so frame timings measure the whole window.
     pub fn set_full_redraw(&mut self, on: bool) {
@@ -1669,13 +1703,14 @@ impl Renderer {
 
     pub fn render(&mut self, data: &DrawData, target: &wgpu::TextureView, w: u32, h: u32) {
         self.set_quality(data.quality);
+        self.last_pixels = u64::from(w) * u64::from(h);
         self.ensure_targets(w, h);
         let (dev, q) = (self.device.clone(), self.queue.clone());
         let tex = self.targets.as_ref().unwrap().tex;
         let screen = Px { x0: 0.0, y0: 0.0, x1: tex.0 as f32, y1: tex.1 as f32 };
         let mut grid = std::mem::take(&mut self.grid);
         let mut plan = std::mem::take(&mut self.plan);
-        Self::plan_into(data, screen, &mut grid, &mut plan);
+        Self::plan_into(data, screen, &mut grid, &mut plan, self.quality_step() >= 2);
         self.grid = grid;
         // Backdrops for the passes with glass. A new one makes the frame full.
         for (pi, pass) in plan.passes.iter().enumerate() {
@@ -1738,10 +1773,15 @@ impl Renderer {
                 }
             }
         }
+        let sharp = self.quality_step() >= 2;
         for p in &plan.passes {
             for u in &p.glass {
                 let g = &mut glasses[u.index as usize];
-                let Some(r) = self.half.then(|| interior(data, g, data.ppp)).flatten() else { continue };
+                let Some(r) = (if sharp {
+                    None
+                } else {
+                    self.half.then(|| interior(data, g, data.ppp)).flatten()
+                }) else { continue };
                 g.interior = [r.x0, r.y0, r.x1, r.y1];
                 half_shapes[u.index as usize] = plan.shapes.len() as u32;
                 plan.shapes.push(ShapeInst {
@@ -2133,13 +2173,25 @@ impl Renderer {
 fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    // Row slices instead of recomputing the flat index sixteen times per
+    // pixel: this runs on the frame thread for every uploaded image.
+    let stride = w as usize * 4;
+    let last_x = (w - 1) as usize;
+    let last_y = (h - 1) as usize;
     for y in 0..nh {
+        let y0 = ((y * 2) as usize).min(last_y);
+        let y1 = (y0 + 1).min(last_y);
+        let (r0, r1) = (&src[y0 * stride..(y0 + 1) * stride], &src[y1 * stride..(y1 + 1) * stride]);
         for x in 0..nw {
-            let (x0, y0) = ((x * 2).min(w - 1), (y * 2).min(h - 1));
-            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+            let x0 = ((x * 2) as usize).min(last_x);
+            let x1 = (x0 + 1).min(last_x);
             for c in 0..4 {
-                let at = |x: u32, y: u32| src[((y * w + x) * 4 + c) as usize] as u32;
-                out.push(((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8);
+                out.push(
+                    ((r0[x0 * 4 + c] as u32 + r0[x1 * 4 + c] as u32 + r1[x0 * 4 + c] as u32
+                        + r1[x1 * 4 + c] as u32
+                        + 2)
+                        / 4) as u8,
+                );
             }
         }
     }

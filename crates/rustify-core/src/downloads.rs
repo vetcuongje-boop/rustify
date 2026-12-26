@@ -59,6 +59,24 @@ impl From<&PlaylistPage> for OfflinePlaylist {
 }
 
 impl OfflinePlaylist {
+    /// An album saved whole: the same manifest entry a playlist makes, so
+    /// the library and the offline fallback treat both alike.
+    pub fn from_album(a: &crate::catalog::AlbumPage) -> Self {
+        Self {
+            uri: canonical_uri(&a.uri),
+            title: a.title.clone(),
+            description: String::new(),
+            owner: a.artist_names.clone(),
+            owner_id: String::new(),
+            art: a.art.clone(),
+            color: a.color,
+            tracks: a.tracks.clone(),
+            uids: Vec::new(),
+            total_tracks: a.tracks.len() as u64,
+            total_ms: a.total_ms,
+        }
+    }
+
     pub fn to_page(&self) -> PlaylistPage {
         PlaylistPage {
             uri: self.uri.clone(),

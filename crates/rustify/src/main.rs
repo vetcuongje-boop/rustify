@@ -30,6 +30,7 @@ mod menus;
 mod native;
 mod offline;
 mod pages;
+mod phone;
 mod playback;
 mod proxy;
 mod session;
@@ -101,10 +102,17 @@ struct Rustify {
     stored_zoom: i8,
     stored_reduce: bool,
     stored_skin: Option<Skin>,
+    /// The saved frame limit, so it already applies on the sign-in screen.
+    stored_interval: Option<Duration>,
     mini: mini::MiniWindow,
 }
+/// Phones and tablets: one window that fills the screen, no tray, no pointer, and no files but
+/// those of the app.
+const MOBILE: bool = cfg!(target_os = "ios");
+/// What the app is running on, to be translated.
+const THIS_DEVICE: &str = if MOBILE { "This device" } else { "This computer" };
 /// The smallest window the layout is made for, in points.
-const MIN_SIZE: (f32, f32) = (760., 540.);
+const MIN_SIZE: (f32, f32) = if MOBILE { (320., 480.) } else { (760., 540.) };
 /// The interface at 100 %, compared to the points its layout is counted in.
 const USUAL: f32 = 1.07;
 /// How much larger that is on a monitor with `points` along its short side. Monitors grow with
@@ -116,6 +124,28 @@ fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
 }
 impl Rustify {
+    fn new(stored: Option<model::Extras>) -> Self {
+        Self {
+            #[cfg(windows)]
+            start_minimized: false,
+            window: None,
+            auth: Auth::Start(tr("Sign in to listen on this device.")),
+            auth_device: false,
+            rx: mpsc::channel().1,
+            task: None,
+            desk: None,
+            glow: None,
+            login_since: None,
+            proxy: None,
+            css: css::CssWatcher::new(css::default_css_path()),
+            display: None,
+            stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
+            stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
+            stored_skin: stored.as_ref().and_then(|e| e.skin),
+            stored_interval: stored.as_ref().and_then(|e| e.frame_interval()),
+            mini: mini::MiniWindow::default(),
+        }
+    }
     /// Measures the monitor of the window. Returns whether that changes how large things are.
     fn measure_display(&mut self) -> bool {
         let Some(w) = &self.window else { return false };
@@ -278,7 +308,7 @@ impl Rustify {
                 // One lost request must not throw away a code that is still valid.
                 Err(e) if login::poll_retryable(&e) => (),
                 Err(_) => {
-                    return Auth::Start(tr("Couldn't verify this code. Check your connection."))
+                    return Auth::Start(tr("Couldn’t verify this code. Check your connection."))
                 }
             }
         }
@@ -294,15 +324,18 @@ impl Rustify {
         if t < 1. {
             ctx.request_repaint();
         }
-        welcome_panel("sign", ctx.screen, t, 0.).show(ctx, |ui| {
+        welcome_panel("sign", ctx.safe, t, 0.).show(ctx, |ui| {
             let a = ui.available();
             let w = a.width();
-            let primary = sub(a, 142., 306., w - 142., 58.);
-            let secondary = sub(a, 0., 306., 130., 58.);
+            // The narrow side of the two buttons, and of the lines of the proxy form.
+            let small = (w * 0.31).min(130.);
+            let primary = sub(a, small + 12., 306., w - small - 12., 58.);
+            let secondary = sub(a, 0., 306., small, 58.);
             if let Some(form) = &mut self.proxy {
                 welcome_header(ui, tr("Proxy settings"), "", t, false);
-                text(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
-                form.mode(ui, sub(a, w - 266., 124., 266., 36.));
+                let wide = (w * 0.62).min(266.);
+                text(ui, sub(a, 0., 124., w - wide - 10., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
+                form.mode(ui, sub(a, w - wide, 124., wide, 36.));
                 // Escape first leaves the field. That happens while it is drawn, so ask before.
                 let typing = form.typing;
                 ui.in_rect("proxy", sub(a, 0., 172., w, 122.), |ui| form.fields(ui));
@@ -330,7 +363,8 @@ impl Rustify {
                         t,
                         false,
                     );
-                    let code_box = sub(a, 80., 147., w - 160., 68.);
+                    let inset = ((w - 300.) * 0.5).clamp(0., 80.);
+                    let code_box = sub(a, inset, 147., w - 2. * inset, 68.);
                     surface(ui, code_box, 21., 0.25);
                     center(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
                     center(
@@ -374,7 +408,7 @@ impl Rustify {
                 Auth::Start(msg) => {
                     welcome_header(ui, tr("Welcome to Rustify"), msg, t, false);
                     let retry = !signed_out().exists();
-                    center(
+                    center_whole(
                         ui,
                         sub(a, 0., 178., w, 32.),
                         tr("Sign in through your browser"),
@@ -382,7 +416,7 @@ impl Rustify {
                         Weight::Semibold,
                         WHITE,
                     );
-                    center(
+                    center_whole(
                         ui,
                         sub(a, 0., 213., w, 28.),
                         tr("Use a one-time code to link this device to Spotify."),
@@ -437,7 +471,12 @@ impl Rustify {
 impl App for Rustify {
     fn zoom(&self) -> f32 {
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
-        let usual = if self.skin() == Some(Skin::Spotify) { USUAL * 0.9 } else { USUAL };
+        let usual = match self.skin() {
+            // A phone is held close, and every point is needed.
+            _ if MOBILE => 1.,
+            Some(Skin::Spotify) => USUAL * 0.9,
+            _ => USUAL,
+        };
         usual
             * self.display.unwrap_or(1.)
             * self
@@ -462,6 +501,8 @@ impl App for Rustify {
             d.local = a.clone();
             d.mix_tick();
             if let Some(media) = &mut d.media {
+                #[cfg(target_os = "ios")]
+                media.sync_cover(&a, &d.jobs);
                 d.v.media_error = media.sync(&a).is_err();
             }
             if d.v.connect_remote.is_empty() {
@@ -473,13 +514,10 @@ impl App for Rustify {
         }
     }
     fn frame_limit(&self) -> Option<Duration> {
-        self.desk.as_ref().and_then(|d| {
-            if d.extra.eco {
-                Some(Duration::from_micros(33333))
-            } else {
-                d.extra.fps_limit.interval()
-            }
-        })
+        match &self.desk {
+            Some(d) => d.extra.frame_interval(),
+            None => self.stored_interval,
+        }
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);
@@ -510,6 +548,16 @@ impl App for Rustify {
     fn closed(&mut self) {
         if let Some(d) = &self.desk {
             d.connect.close()
+        }
+    }
+    fn left(&mut self) {
+        // The app is leaving the screen: give in-flight loads a short
+        // leased stretch of background time to land before iOS freezes the
+        // process (playing audio keeps it alive on its own).
+        #[cfg(target_os = "ios")]
+        rustify_audio::session::background_lease();
+        if let Some(d) = self.desk.as_mut() {
+            d.save()
         }
     }
 
@@ -704,25 +752,12 @@ fn run_app() -> Result<(), String> {
     let stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
-    let app = Rustify {
-        #[cfg(windows)]
-        start_minimized: startup == autostart::Mode::Minimized,
-        window: None,
-        auth: Auth::Start(tr("Sign in to listen on this device.")),
-        auth_device: false,
-        rx: mpsc::channel().1,
-        task: None,
-        desk: None,
-        glow: None,
-        login_since: None,
-        proxy: None,
-        css: css::CssWatcher::new(css::default_css_path()),
-        display: None,
-        stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
-        stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
-        stored_skin: stored.as_ref().and_then(|e| e.skin),
-        mini: mini::MiniWindow::default(),
-    };
+    #[allow(unused_mut)]
+    let mut app = Rustify::new(stored);
+    #[cfg(windows)]
+    {
+        app.start_minimized = startup == autostart::Mode::Minimized;
+    }
     let result = run(
         Options {
             #[cfg(windows)]
@@ -765,8 +800,11 @@ fn report_startup_error(error: &str) {
             );
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "ios")))]
     eprintln!("Rustify couldn’t start: {error}");
+    // This writes it down, see `note_crashes`.
+    #[cfg(target_os = "ios")]
+    panic!("{error}");
 }
 
 #[test]
@@ -780,6 +818,10 @@ fn larger_monitors_get_a_larger_interface() {
 
 fn main() {
     native::tune_allocator();
+    #[cfg(target_os = "ios")]
+    native::note_crashes();
+    #[cfg(target_os = "ios")]
+    native::keep_out_of_backups(&user_data::data_dir());
     let _ = i18n::init_for_launch();
     if let Err(error) = run_app() {
         report_startup_error(&error);

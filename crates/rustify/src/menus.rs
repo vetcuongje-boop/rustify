@@ -665,7 +665,7 @@ impl Desk {
     fn menu_dims(&self, ctx: &Context, m: &Menu, entries: &[Entry]) -> (f32, f32, f32) {
         let dialog = matches!(m, Edit { .. } | Delete(..) | Clear);
         let w = if dialog {
-            428.
+            428f32.min(ctx.safe.width() - 24.)
         } else if matches!(m, Song(..)) || matches!(m, Artist { .. }) {
             286.
         } else {
@@ -681,7 +681,7 @@ impl Desk {
             Edit { uri, folder, .. } if !uri.is_empty() && !*folder => 300.,
             Edit { .. } => 200.,
             Delete(..) | Clear => 206.,
-            _ => (content + pad * 2. + 2.).clamp(62., (ctx.screen.height() - 24.).max(62.)),
+            _ => (content + pad * 2. + 2.).clamp(62., (ctx.safe.height() - 24.).max(62.)),
         };
         (w, h, pad)
     }
@@ -733,13 +733,13 @@ impl Desk {
                 let list_h = (rows as f32 * ROW_H).min(ROW_H * 9.);
                 let back = if pick.folder.is_some() { 34. } else { 0. };
                 let h = MENU_PAD * 2. + 42. + back + ROW_H + 10. + list_h + 4.;
-                vec2(PICK_W, h.clamp(220., (ctx.screen.height() - 24.).max(220.)))
+                vec2(PICK_W, h.clamp(220., (ctx.safe.height() - 24.).max(220.)))
             }
         }
     }
 
     fn submenu_pos(ctx: &Context, anchor: Rect, size: Vec2) -> Vec2 {
-        let screen = ctx.screen.shrink(10.);
+        let screen = ctx.safe.shrink(10.);
         let x = if anchor.right() + 8. + size.x <= screen.right() {
             anchor.right() + 8.
         } else {
@@ -793,14 +793,14 @@ impl Desk {
                 .map(|(_, menu)| menu.clone());
             let (w, h, _) = self.menu_dims(ctx, &m, &entries);
             let area = if matches!(m, Edit { .. } | Delete(..) | Clear | Logout) {
-                Rect::from_center_size(ctx.screen.center(), vec2(w, h))
+                Rect::from_center_size(ctx.safe.center(), vec2(w, h))
             } else {
                 Rect::from_min_size(self.v.menu_pos, vec2(w, h))
-                    .clamp_inside(ctx.screen.shrink(12.))
+                    .clamp_inside(ctx.safe.shrink(12.))
             };
             let sub_rect = self.v.submenu.as_ref().map(|sub| {
                 let size = self.submenu_size(ctx, sub);
-                Rect::from_min_size(self.v.submenu_pos, size).clamp_inside(ctx.screen.shrink(8.))
+                Rect::from_min_size(self.v.submenu_pos, size).clamp_inside(ctx.safe.shrink(8.))
             });
             let inside = area.contains(pointer) || sub_rect.is_some_and(|r| r.contains(pointer));
             if inside {
@@ -873,9 +873,9 @@ impl Desk {
         let dialog = matches!(m, Edit { .. } | Delete(..) | Clear);
         let (w, h, pad) = self.menu_dims(ctx, &m, &entries);
         let area = if dialog {
-            Rect::from_center_size(ctx.screen.center(), vec2(w, h))
+            Rect::from_center_size(ctx.safe.center(), vec2(w, h))
         } else {
-            Rect::from_min_size(self.v.menu_pos, vec2(w, h)).clamp_inside(ctx.screen.shrink(12.))
+            Rect::from_min_size(self.v.menu_pos, vec2(w, h)).clamp_inside(ctx.safe.shrink(12.))
         };
         let block = ctx.layer(Id::new("scrim"), Order::Modal);
         ctx.interact(
@@ -894,7 +894,7 @@ impl Desk {
         let mut submenu = self.v.submenu.take();
         let sub_rect_now = submenu.as_ref().map(|sub| {
             let size = self.submenu_size(ctx, sub);
-            Rect::from_min_size(self.v.submenu_pos, size).clamp_inside(ctx.screen.shrink(8.))
+            Rect::from_min_size(self.v.submenu_pos, size).clamp_inside(ctx.safe.shrink(8.))
         });
         let mut close = escape;
         if ctx.input.pressed {
@@ -1128,7 +1128,7 @@ impl Desk {
         }
         if let Some(mut sub) = submenu {
             let size = self.submenu_size(ctx, &sub);
-            let screen = ctx.screen.shrink(8.);
+            let screen = ctx.safe.shrink(8.);
             let pos = vec2(
                 self.v
                     .submenu_pos
@@ -1652,7 +1652,7 @@ fn sign_out_dialog(
     escape: bool,
 ) -> Option<bool> {
     let screen = ctx.screen;
-    let area = Rect::from_center_size(screen.center(), vec2(506., 200.));
+    let area = Rect::from_center_size(ctx.safe.center(), vec2(506f32.min(ctx.safe.width() - 24.), 200.));
     let layer = ctx.layer(Id::new("sign-out-scrim"), Order::Modal);
     ctx.interact(
         Id::new("sign-out-block"),
@@ -1679,7 +1679,7 @@ fn sign_out_dialog(
                 freeze_menu(ui);
             }
             let a = ui.available();
-            center(
+            center_whole(
                 ui,
                 sub(a, 0., 0., a.width(), 38.),
                 tr("Sign out of Rustify?"),
@@ -1687,9 +1687,9 @@ fn sign_out_dialog(
                 Weight::Bold,
                 WHITE,
             );
-            center(
+            center_whole(
                 ui,
-                sub(a, 0., 39., a.width(), 24.),
+                sub(a, 0., 43., a.width(), 24.),
                 tr("Playback will stop and you’ll be signed out on this device."),
                 14.,
                 Weight::Medium,

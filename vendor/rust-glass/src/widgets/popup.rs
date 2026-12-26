@@ -59,17 +59,20 @@ pub fn popup_at(ctx: &mut Context, id: Id, anchor: Rect, at: Option<Vec2>, width
     let dt = ctx.dt;
     let size = if s.size == Vec2::ZERO { vec2(width, 60.0) } else { s.size };
     let full = match at {
-        Some(at) => Rect::from_min_size(at, size).clamp_inside(ctx.screen.shrink(8.0)),
-        None => place(anchor, size, ctx.screen),
+        Some(at) => Rect::from_min_size(at, size).clamp_inside(ctx.safe.shrink(8.0)),
+        None => place(anchor, size, ctx.safe),
     };
     let target = if open { full } else { anchor };
     let (pt, st) = if open {
-        (ctx.tuning(Tuning::new(0.36, 0.80)), ctx.tuning(Tuning::new(0.40, 0.72)))
+        // Snappier than it looks: at a low real frame rate a slow spring is
+        // the difference between a menu that answers and one that feels
+        // like it is still loading.
+        (ctx.tuning(Tuning::new(0.28, 0.82)), ctx.tuning(Tuning::new(0.32, 0.75)))
     } else {
         (ctx.tuning(Tuning::new(0.30, 0.95)), ctx.tuning(Tuning::new(0.30, 0.95)))
     };
     let mut moving = s.shape.step_within(target, pt, st, dt, POINTS);
-    moving |= s.t.step(open as u32 as f32, ctx.tuning(Tuning::new(if open { 0.30 } else { 0.24 }, 1.0)), dt);
+    moving |= s.t.step(open as u32 as f32, ctx.tuning(Tuning::new(if open { 0.21 } else { 0.24 }, 1.0)), dt);
     // A closing popup is gone once it has faded out, even if its shape is
     // still a fraction of a point from the anchor.
     if !open && (!moving || s.t.value < 0.01) {
@@ -97,7 +100,7 @@ pub fn popup_at(ctx: &mut Context, id: Id, anchor: Rect, at: Option<Vec2>, width
     ctx.painter(layer, Rect::EVERYTHING).glass(&g);
 
     // Content is laid out at full size and revealed as the bubble opens.
-    let show = smoothstep(0.30, 0.85, t);
+    let show = smoothstep(0.12, 0.65, t);
     let mut used = size;
     if open || show > 0.01 {
         let clip = shape.shrink(1.0);
@@ -115,7 +118,7 @@ pub fn popup_at(ctx: &mut Context, id: Id, anchor: Rect, at: Option<Vec2>, width
     }
     // The content comes into focus as the bubble opens. The blur fades with
     // the bubble, so it never outlasts it.
-    let blur = BLUR_WHILE_FORMING * (1.0 - smoothstep(0.30, 0.95, t));
+    let blur = BLUR_WHILE_FORMING * (1.0 - smoothstep(0.20, 0.85, t));
     let inside = Corner::Radius((radius - 1.0).max(0.0));
     forming_blur(&mut ctx.painter(layer, Rect::EVERYTHING), shape.shrink(1.0), inside, blur, presence);
     if (used - s.size).length() > 0.5 {
@@ -198,7 +201,7 @@ pub fn tooltip(ctx: &mut Context, id: Id, anchor: Rect, text: &str) {
     if c.y - size.y * 0.5 < 6.0 {
         c.y = anchor.max.y + 8.0 + size.y * 0.5;
     }
-    let r = Rect::from_center_size(c, size).clamp_inside(ctx.screen.shrink(6.0));
+    let r = Rect::from_center_size(c, size).clamp_inside(ctx.safe.shrink(6.0));
     let e = smoothstep(0.0, 1.0, t);
     let r = r.scale_from_center(0.9 + 0.1 * e, 0.9 + 0.1 * e);
     let layer = ctx.layer(Id::new("tooltip"), Order::Tooltip);

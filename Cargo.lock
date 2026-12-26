@@ -3119,6 +3119,8 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "pollster",
  "smithay-clipboard",
  "unicode-segmentation",
@@ -3156,7 +3158,7 @@ dependencies = [
 
 [[package]]
 name = "rustify"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -3174,6 +3176,7 @@ dependencies = [
  "ring",
  "rust-glass",
  "rust_h264",
+ "rustify-audio",
  "rustify-core",
  "rustify-player",
  "serde",
@@ -3189,13 +3192,17 @@ dependencies = [
 
 [[package]]
 name = "rustify-audio"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
+ "block2 0.6.2",
  "claxon",
  "cpal",
  "futures",
  "lewton",
  "libc",
+ "objc2 0.6.5",
+ "objc2-avf-audio",
+ "objc2-foundation 0.3.2",
  "pulseaudio",
  "serde",
  "symphonia",
@@ -3203,7 +3210,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-cli"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "rustify-audio",
  "rustify-core",
@@ -3215,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3234,7 +3241,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-player"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "rustify-audio",
  "rustify-core",
@@ -3245,7 +3252,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-proto"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "serde",
  "serde_json",

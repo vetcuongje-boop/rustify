@@ -126,6 +126,11 @@ pub fn set_skin(skin: Skin) {
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
+    // With the glass version off, custom CSS may recolour but must not turn
+    // blur or transparency back on: off means no backdrop is captured.
+    if spotify() {
+        return;
+    }
     if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
         ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
     }
@@ -223,7 +228,7 @@ pub fn open_folder(path: &Path) {
         }
         let _ = open.spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     let _ = Command::new("xdg-open").arg(parent).spawn();
 }
 
@@ -265,7 +270,7 @@ pub fn open_file(path: &Path) {
     {
         let _ = std::process::Command::new("open").arg(path).spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
     }

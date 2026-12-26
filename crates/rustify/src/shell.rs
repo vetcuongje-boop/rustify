@@ -295,7 +295,24 @@ impl Desk {
         css::set_skin(self.extra.skin.unwrap_or_default());
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
-        if css::spotify() {
+        self.v.phone = phone::fits(ctx.screen);
+        if cfg!(target_os = "ios") && !self.extra.orientation_applied {
+            self.extra.orientation_applied = true;
+            ctx.host_commands.push(
+                rust_glass::context::HostCommand::SetOrientation(self.extra.orientation.mode()),
+            );
+        }
+        if self.v.phone {
+            // A finger needs more than a pointer.
+            self.look.row = self.look.row.max(56.);
+            if css::spotify() {
+                let all = ctx.screen;
+                ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK))
+            } else {
+                self.backdrop(ctx, g)
+            }
+            self.phone_layout(ctx)
+        } else if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
             self.spotify_layout(ctx)
@@ -308,11 +325,11 @@ impl Desk {
         self.tuner(ctx);
     }
     fn layout(&mut self, ctx: &mut Context) {
-        let (t, s) = (self.look, ctx.screen);
+        let (t, s) = (self.look, ctx.safe);
         let gap = t.gap;
         self.v.library_typing = false;
         // Only Windows draws its title strip inside the window.
-        let top = if cfg!(windows) && !self.v.fullscreen { 42. } else { gap };
+        let top = s.top() + if cfg!(windows) && !self.v.fullscreen { 42. } else { gap };
         let side_open = self.v.pane != Pane::None;
         if side_open {
             self.v.last_pane = self.v.pane;
@@ -488,9 +505,9 @@ impl Desk {
         self.menu(ctx);
         self.credits_modal(ctx);
         self.artist_modal(ctx);
-        if !css::spotify() {
-            self.mix_editor(ctx);
-        } else {
+        // It knows itself whether this version has it as a window.
+        self.mix_editor(ctx);
+        if css::spotify() {
             self.mix_dialog(ctx);
         }
         if show_news {
@@ -764,11 +781,11 @@ impl Desk {
         }
         let field = self.v.search_rect;
         let items = self.history_items();
-        let w = field.width().clamp(380., 560.);
+        let w = field.width().clamp(380., 560.).min(ctx.safe.width() - 2. * self.look.gap);
         let top = field.bottom() + 12.;
         let tall = 32. + items.len().max(1) as f32 * LINE + 44. + 24.;
-        let x = (field.left() - 12.).clamp(self.look.gap, (ctx.screen.right() - w - self.look.gap).max(self.look.gap));
-        let panel = rect(x, top, w, tall.min(ctx.screen.bottom() - top - self.look.gap));
+        let x = (field.left() - 12.).clamp(self.look.gap, (ctx.safe.right() - w - self.look.gap).max(self.look.gap));
+        let panel = rect(x, top, w, tall.min(ctx.safe.bottom() - top - self.look.gap));
         if self.v.search_history_open {
             let i = &ctx.input;
             let outside = i.pressed && i.pointer.is_some_and(|p| !panel.contains(p) && !field.contains(p));

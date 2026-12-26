@@ -291,7 +291,7 @@ mod tests {
             assert!(!host.ctx.access_nodes().iter().any(|n| n.expanded.is_some()));
             save(&mut host, "canceled");
             if width == 340 && scale == 1 {
-                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish] {
+                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish, i18n::Language::Vietnamese] {
                     i18n::set(lang);
                     app.0.dj.suggestion = 3;
                     app.0.dj.show_prompt(host.ctx.time, tr("Late night synthwave"));
@@ -757,12 +757,12 @@ impl Desk {
         };
         let home = self.dj.anchor;
         let layer = ctx.layer(id, Order::Popover);
-        let screen = ctx.screen;
+        let screen = ctx.safe;
         let margin = 14.;
         let gap = (home.height() * 0.36).clamp(5., 12.);
         let w = 452f32.min((screen.width() - 2. * margin).max(1.));
         let desired = (screen.height() - 171.).clamp(340., 404.);
-        let above_room = (home.top() - gap - margin).max(0.);
+        let above_room = (home.top() - gap - margin - screen.top()).max(0.);
         let below_room = (screen.bottom() - margin - home.bottom() - gap).max(0.);
         let above = if above_room >= desired {
             true
@@ -773,13 +773,13 @@ impl Desk {
         };
         let h = if above { above_room } else { below_room }.clamp(1., desired);
         let x = (home.center().x - w * 0.5)
-            .clamp(margin, (screen.right() - w - margin).max(margin));
+            .clamp(screen.left() + margin, (screen.right() - w - margin).max(screen.left() + margin));
         let y = if above {
             home.top() - gap - h
         } else {
             home.bottom() + gap
         }
-        .clamp(margin, (screen.bottom() - margin - h).max(margin));
+        .clamp(screen.top() + margin, (screen.bottom() - margin - h).max(screen.top() + margin));
         let target = rect(x, y, w, h);
         let (a, radius, fuse) = liquid_panel(home, target, above, t);
         let spread = smoothstep(0.24, 0.94, t);

@@ -203,7 +203,20 @@ pub enum Pane {
     Lyrics,
     Connect,
     AudioOutput,
+    Equalizer,
     Details,
+}
+
+/// A finger travelling across the artwork: where it started, how far it
+/// has come, and when. Turns a swipe into a skip or a scrub.
+#[derive(Clone, Copy, Default)]
+pub struct ArtSwipe {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub at: f64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -264,6 +277,38 @@ impl FpsLimit {
             Self::Fps60 => Some(std::time::Duration::from_micros(16_666)),
             Self::Fps90 => Some(std::time::Duration::from_micros(11_111)),
             Self::Adaptive => None,
+        }
+    }
+}
+/// The frame rate a custom limit may ask for. Below 10 the interface steps
+/// too hard to stay usable; above 120 no phone display follows anyway, so
+/// a higher ask would only spin the event loop against the display refresh.
+pub const FPS_MIN: u16 = 10;
+pub const FPS_MAX: u16 = 120;
+/// Time between frames at `fps` frames per second, clamped to the range above.
+pub fn fps_interval(fps: u16) -> std::time::Duration {
+    std::time::Duration::from_nanos(1_000_000_000 / u64::from(fps.clamp(FPS_MIN, FPS_MAX)))
+}
+/// Which way up the phone is held. Landscape gets the window layout because
+/// the phone layout is picked by width, and a turned phone is wide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Orientation {
+    #[default]
+    Auto,
+    Portrait,
+    Landscape,
+}
+
+impl Orientation {
+    pub const ALL: [Orientation; 3] = [Orientation::Auto, Orientation::Portrait, Orientation::Landscape];
+
+    /// The mode numbers the host asks the system for: 0 follows the device,
+    /// 1 is portrait, 2 is landscape.
+    pub fn mode(self) -> u32 {
+        match self {
+            Orientation::Auto => 0,
+            Orientation::Portrait => 1,
+            Orientation::Landscape => 2,
         }
     }
 }
@@ -465,7 +510,34 @@ pub struct Extras {
     /// Steps larger or smaller than usual, for [`zoom`].
     pub zoom: i8,
     pub eco: bool,
+    /// Manual "reduce quality": Low glass quality on demand instead of the
+    /// automatic step-down. Off keeps full quality.
+    #[serde(default)]
+    pub reduce_quality: bool,
+    /// Do not save what the listener plays into the local listening
+    /// history. Existing entries stay until removed.
+    #[serde(default)]
+    pub no_history: bool,
     pub fps_limit: FpsLimit,
+    /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
+    #[serde(default)]
+    pub fps_custom: u16,
+    /// Cover bounce in the big player: 0 off, 1 music, 2 bass, 3 beat, 4 all.
+    #[serde(default)]
+    pub bounce: u8,
+    /// The bounce default has been handed out once (migration).
+    #[serde(default)]
+    pub bounce_init: bool,
+    /// Playback speed in percent (100 is normal). 0 in old files also
+    /// means normal, so no migration is needed.
+    #[serde(default)]
+    pub speed: u16,
+    /// Which way up the phone is held, on a phone.
+    #[serde(default)]
+    pub orientation: Orientation,
+    /// The saved orientation has been handed to the host this run.
+    #[serde(skip_serializing)]
+    pub orientation_applied: bool,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
     pub output: Option<String>,
@@ -557,6 +629,10 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
 impl Extras {
+    /// Playback speed in percent; 0 (old files) is normal speed.
+    pub fn speed_percent(&self) -> u16 {
+        if self.speed == 0 { 100 } else { self.speed }
+    }
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.
@@ -567,6 +643,17 @@ impl Extras {
         self.discord_migrated = true;
         self.discord = true;
         true
+    }
+    /// The frame limit that is in force: energy saver wins, then a custom
+    /// rate from the slider, then the preset. `None` follows the display.
+    pub fn frame_interval(&self) -> Option<std::time::Duration> {
+        if self.eco {
+            Some(std::time::Duration::from_micros(33_333))
+        } else if self.fps_custom > 0 {
+            Some(fps_interval(self.fps_custom))
+        } else {
+            self.fps_limit.interval()
+        }
     }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
@@ -601,6 +688,10 @@ pub struct View {
     pub mini_artwork: mini::MiniArtwork,
     pub mini_lyrics: mini::MiniLyricsCache,
     pub recent_start: Option<(String, f64)>,
+    /// Track URIs already warmed by the visible-rows prefetch, and the list
+    /// they belong to. Cleared when the list changes.
+    pub prefetched: std::collections::HashSet<String>,
+    pub prefetch_route: String,
     pub past: Vec<Route>,
     pub forward: Vec<Route>,
     pub entered: f64,
@@ -628,6 +719,8 @@ pub struct View {
     /// The list that played last, and since when which ones did. Spotify learns that later.
     pub library_last: String,
     pub library_played: HashMap<String, String>,
+    /// The window has the layout of a phone.
+    pub phone: bool,
     /// The library shows covers only.
     pub rail: bool,
     /// The window is narrow enough to fold the library by itself, and the listener opened it.
@@ -1135,6 +1228,18 @@ mod tests {
             Some(std::time::Duration::from_micros(11_111))
         );
         assert_eq!(FpsLimit::Adaptive.interval(), None);
+        // No custom rate until the slider is touched, and the slider may not
+        // ask for more than a display can give or less than stays usable.
+        assert_eq!(extras.fps_custom, 0);
+        assert_eq!(extras.frame_interval(), None);
+        assert_eq!(fps_interval(120), std::time::Duration::from_nanos(8_333_333));
+        assert_eq!(fps_interval(1), fps_interval(FPS_MIN));
+        assert_eq!(fps_interval(500), fps_interval(FPS_MAX));
+        let mut custom = extras.clone();
+        custom.fps_custom = 144;
+        assert_eq!(custom.frame_interval(), Some(fps_interval(FPS_MAX)));
+        custom.eco = true;
+        assert_eq!(custom.frame_interval(), Some(std::time::Duration::from_micros(33_333)));
     }
     #[test]
     fn history() {

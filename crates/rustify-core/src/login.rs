@@ -2,7 +2,6 @@
 //! session persistence. Access/refresh tokens stay under `%LOCALAPPDATA%`,
 //! never in the repository or logs.
 
-use crate::client::SPOTIFY_USER_AGENT;
 use crate::error::SpotifyError;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 mod dpapi;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod keychain;
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
@@ -72,7 +71,7 @@ pub fn session_path() -> PathBuf {
 }
 
 pub fn load_stored_session() -> Option<StoredSession> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "ios"))]
     let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     read_session(&session_path())
 }
@@ -94,9 +93,9 @@ pub(crate) fn read_private<T: DeserializeOwned>(path: &Path) -> Result<(T, bool)
     let bytes = fs::read(path)?;
     #[cfg(windows)]
     return dpapi::decode(bytes);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     return keychain::decode(bytes);
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     Ok((serde_json::from_slice(&bytes)?, false))
 }
 
@@ -114,9 +113,13 @@ pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), S
     }
     #[cfg(windows)]
     let data = dpapi::encode(value)?;
-    #[cfg(target_os = "macos")]
-    let data = keychain::encode(value)?;
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let data = match keychain::encode(value) {
+        // An app that was signed without a team has no keychain. Its files are still private.
+        Err(_) if cfg!(target_os = "ios") => serde_json::to_vec_pretty(value)?,
+        data => data?,
+    };
+    #[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
     let data = serde_json::to_vec_pretty(value)?;
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
@@ -231,7 +234,6 @@ fn now_ms() -> u64 {
 /// the user at `verification_uri_complete` before polling the token endpoint.
 pub async fn start_device_login(scope: &str) -> Result<DeviceCode, SpotifyError> {
     let client = crate::proxy::client_builder()
-        .user_agent(SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
         "client_id={}&scope={}",
@@ -309,7 +311,6 @@ pub fn poll_retryable(err: &SpotifyError) -> bool {
 /// Polls the token endpoint for a pending device code.
 pub async fn poll_device_token(device_code: &str) -> Result<DevicePoll, SpotifyError> {
     let client = crate::proxy::client_builder()
-        .user_agent(SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
         "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code={}&client_id={}",
@@ -488,7 +489,6 @@ mod tests {
 /// when `api.spotify.com` rate-limits this client.
 pub async fn fetch_current_username(access_token: &str) -> Option<String> {
     let client = crate::proxy::client_builder()
-        .user_agent(SPOTIFY_USER_AGENT)
         .build()
         .ok()?;
     if let Ok(resp) = client

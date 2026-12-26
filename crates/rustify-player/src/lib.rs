@@ -331,6 +331,46 @@ impl Player {
         }
     }
 
+    /// Pauses for calls and pulled headphones, and goes on after a call.
+    #[cfg(target_os = "ios")]
+    pub fn follow_interruptions(&self) {
+        use rustify_audio::session::{self, Interruption};
+        let (player, was_playing) = (self.clone(), std::sync::atomic::AtomicBool::new(false));
+        session::prepare();
+        session::watch(Some(Arc::new(move |what| {
+            let state = player.snapshot();
+            let playing = state.is_playing() || state.audio_loading;
+            match what {
+                Interruption::Began => {
+                    was_playing.store(playing, std::sync::atomic::Ordering::Relaxed);
+                    player.send(PlayerCommand::SetPaused(true));
+                    let player = player.clone();
+                    std::thread::spawn(move || {
+                        // A stream that is lost while it plays would be opened again at once.
+                        let start = Instant::now();
+                        while player.snapshot().is_playing() && start.elapsed() < Duration::from_secs(1) {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        session::output_stopped();
+                    });
+                }
+                Interruption::Ended(go_on) => {
+                    if was_playing.swap(false, std::sync::atomic::Ordering::Relaxed) && go_on {
+                        player.send(PlayerCommand::SetPaused(false));
+                    }
+                }
+                Interruption::Unplugged if playing => player.send(PlayerCommand::SetPaused(true)),
+                Interruption::Unplugged => (),
+            }
+        })));
+    }
+
+    /// Lets go of the player that follows interruptions.
+    #[cfg(target_os = "ios")]
+    pub fn ignore_interruptions() {
+        rustify_audio::session::watch(None)
+    }
+
     pub fn toggle_pause(&self) {
         self.send(PlayerCommand::TogglePause);
     }
@@ -1109,7 +1149,7 @@ impl Engine {
         let prefetch_session = session.clone();
         std::thread::spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+                .worker_threads(4)
                 .enable_all()
                 .build()
             else {
@@ -1117,7 +1157,7 @@ impl Engine {
             };
             let _guard = rt.enter();
             let sp = SpClient::new(ApiClient::from_session(&prefetch_session));
-            let permits = Arc::new(tokio::sync::Semaphore::new(2));
+            let permits = Arc::new(tokio::sync::Semaphore::new(6));
             let handle = rt.handle().clone();
             while let Ok(job) = prefetch_rx.recv() {
                 let sp = sp.clone();
@@ -1409,38 +1449,49 @@ impl Engine {
         if !self.queue.auto_advance || self.queue.repeat == RepeatMode::Track {
             return;
         }
-        let Some(next) = self.queue.upcoming(4).into_iter().map(|u| u.track).find(|t| t.narration.is_none()) else {
-            return;
-        };
-        if next.uri.is_empty()
-            || rustify_core::local_files::is_local_uri(&next.uri)
-            || next.duration_ms > 10 * 60 * 1000
-            || self
-                .state
-                .now_playing
-                .as_ref()
-                .map(|t| t.uri == next.uri)
-                .unwrap_or(false)
-        {
-            return;
-        }
-        {
-            let Ok(mut guard) = self.prefetching.lock() else {
-                return;
-            };
-            if !guard.insert(next.uri.clone()) {
-                return;
+        // Warm the next five tracks, not only the immediate one, so that
+        // skipping around does not wait on the network again, and so the
+        // queue is already on disk when the app goes into the background.
+        // Jobs that are already in flight or cached are skipped by the set
+        // and the cache.
+        let upcoming: Vec<_> = self
+            .queue
+            .upcoming(6)
+            .into_iter()
+            .map(|u| u.track)
+            .filter(|t| t.narration.is_none())
+            .filter(|t| {
+                !t.uri.is_empty()
+                    && !rustify_core::local_files::is_local_uri(&t.uri)
+                    && t.duration_ms <= 10 * 60 * 1000
+                    && !self
+                        .state
+                        .now_playing
+                        .as_ref()
+                        .map(|now| now.uri == t.uri)
+                        .unwrap_or(false)
+            })
+            .take(5)
+            .collect();
+        for next in upcoming {
+            {
+                let Ok(mut guard) = self.prefetching.lock() else {
+                    return;
+                };
+                if !guard.insert(next.uri.clone()) {
+                    continue;
+                }
             }
-        }
-        let uri = next.uri;
-        let job = PrefetchJob {
-            uri: uri.clone(),
-            cache: self.cache.clone(),
-            prefetching: self.prefetching.clone(),
-        };
-        if self.prefetch_tx.send(job).is_err() {
-            if let Ok(mut guard) = self.prefetching.lock() {
-                guard.remove(&uri);
+            let uri = next.uri;
+            let job = PrefetchJob {
+                uri: uri.clone(),
+                cache: self.cache.clone(),
+                prefetching: self.prefetching.clone(),
+            };
+            if self.prefetch_tx.send(job).is_err() {
+                if let Ok(mut guard) = self.prefetching.lock() {
+                    guard.remove(&uri);
+                }
             }
         }
     }
@@ -1470,7 +1521,9 @@ impl Engine {
             self.publish();
         }
         if let Some(player) = self.player.take() {
-            player.fade_out(Duration::from_millis(190));
+            // A manual change cuts now: the two-digit fade only keeps the
+            // switch from clicking, it must not delay the next song.
+            player.fade_out(Duration::from_millis(30));
         }
         self.end_blend();
     }
@@ -3037,6 +3090,7 @@ mod blends {
                 rustify_core::local_files::LocalFile {
                     uri: format!("spotify:local:x:x:{title}:3"), path, title: title.into(),
                     artist: String::new(), album: String::new(), duration_ms: 3000,
+                    format: "WAV".into(), bitrate_kbps: 0, size_bytes: 0, art: String::new(),
                 }
             }).into();
             rustify_core::local_files::save_registry(&files).unwrap();

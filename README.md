@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/Davidonchik/rustify?style=flat-square&label=release" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
+  <a href="https://github.com/vetcuongje-boop/rustify/releases/latest"><img src="https://img.shields.io/github/v/release/vetcuongje-boop/rustify?style=flat-square&label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20iOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS, iOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/vetcuongje-boop/rustify?style=flat-square" alt="MIT license"></a>
   <a href="https://buymeacoffee.com/Davidonchik"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
   <a href="https://t.me/rustify_official"><img src="https://img.shields.io/badge/Telegram-@rustify__official-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram: @rustify_official"></a>
 </p>
@@ -33,6 +33,8 @@
   <a href="LINUX.md">Linux notes</a>
   &nbsp;·&nbsp;
   <a href="MACOS.md">macOS notes</a>
+  &nbsp;·&nbsp;
+  <a href="IOS.md">iOS notes</a>
 </p>
 
 <p align="center">
@@ -63,43 +65,53 @@ Rustify is not affiliated with Spotify AB. Playback, login, catalog, caching, an
 <!-- downloads:start -->
 <table align="center">
   <tr>
-    <td align="center" valign="top" width="30%">
+    <td align="center" valign="top" width="25%">
       <br>
       <img src="docs/downloads/windows.svg" width="60" alt=""><br>
       <strong>Windows</strong><br>
       <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for Windows"></a>
       <br><br>
       <a href="#windows-installation">How to install</a>
     </td>
-    <td align="center" valign="top" width="30%">
+    <td align="center" valign="top" width="25%">
       <br>
       <img src="docs/downloads/macos.svg" width="60" alt=""><br>
       <strong>macOS</strong><br>
       <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for macOS (DMG)"></a>
       <br><br>
       <a href="MACOS.md#running-on-a-mac">First launch</a>
     </td>
-    <td align="center" valign="top" width="40%">
+    <td align="center" valign="top" width="30%">
       <br>
       <img src="docs/downloads/linux.svg" width="60" alt=""><br>
       <strong>Linux</strong><br>
       <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify_0.1.9_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify-0.1.9-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify-0.1.9-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
+    </td>
+    <td align="center" valign="top" width="20%">
+      <br>
+      <img src="docs/downloads/ios.svg" width="60" alt=""><br>
+      <strong>iOS</strong><br>
+      <sub>iPhone &amp; iPad · 14+</sub><br><br>
+      <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-ios-arm64.ipa"><img src="docs/downloads/download.svg" width="154" alt="Download Rustify for iOS (IPA)"></a>
+      <br><br>
+      <a href="IOS.md#installing">Install notes</a>
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.8">Rustify 0.1.8</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/SHA256SUMS.txt">SHA-256 checksums</a>
+  <a href="https://github.com/vetcuongje-boop/rustify/releases/tag/v0.1.9">Rustify 0.1.9</a>
+  &nbsp;·&nbsp; <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-windows-x86_64.exe">Windows portable</a>
+  &nbsp;·&nbsp; <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-macos-universal.zip">macOS ZIP</a>
+  &nbsp;·&nbsp; <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify-0.1.9-linux-x86_64.tar.gz">Linux tar.gz</a>
+  &nbsp;·&nbsp; <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-ios-arm64.ipa">iOS IPA</a>
+  &nbsp;·&nbsp; <a href="https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/SHA256SUMS.txt">SHA-256 checksums</a>
 </p>
 
 <details>
@@ -110,28 +122,28 @@ Choose one block. The packages add Rustify to your application menu. AppImage ru
 **Ubuntu 24.04+ / Debian 13+**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb &&
-sudo apt install ./rustify_0.1.8_amd64.deb
+curl -fLO https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify_0.1.9_amd64.deb &&
+sudo apt install ./rustify_0.1.9_amd64.deb
 ```
 
 **Fedora**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.1.8-1.x86_64.rpm
+curl -fLO https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify-0.1.9-1.x86_64.rpm &&
+sudo dnf install ./rustify-0.1.9-1.x86_64.rpm
 ```
 
 **Arch Linux / Manjaro**
 
 ```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.1.8-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/rustify-0.1.9-1-x86_64.pkg.tar.zst &&
+sudo pacman -U ./rustify-0.1.9-1-x86_64.pkg.tar.zst
 ```
 
 **AppImage** · No root access required
 
 ```sh
-curl -fLo Rustify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Rustify-0.1.8-x86_64.AppImage &&
+curl -fLo Rustify.AppImage https://github.com/vetcuongje-boop/rustify/releases/download/v0.1.9/Rustify-0.1.9-x86_64.AppImage &&
 chmod +x Rustify.AppImage &&
 ./Rustify.AppImage
 ```
@@ -146,19 +158,19 @@ For a per-user installation, extract the Linux tar.gz and run `./install.sh` ins
 NixOS and other Nix users can build or run Rustify directly from `main` with flakes enabled:
 
 ```sh
-nix run github:Davidonchik/rustify
+nix run github:vetcuongje-boop/rustify
 ```
 
 Install it into your profile:
 
 ```sh
-nix profile install github:Davidonchik/rustify
+nix profile install github:vetcuongje-boop/rustify
 ```
 
 Or add it as a flake input:
 
 ```nix
-inputs.rustify.url = "github:Davidonchik/rustify";
+inputs.rustify.url = "github:vetcuongje-boop/rustify";
 # ...
 environment.systemPackages = [ inputs.rustify.packages.${pkgs.system}.default ];
 ```
@@ -172,7 +184,7 @@ Rustify also includes packaging and release automation for Linux repositories an
 - **Arch Linux (AUR):** `rustify` source package from `packaging/aur/PKGBUILD` (AUR push runs on release when `AUR_SSH_PRIVATE_KEY` is configured)
 - **Flatpak / Flathub:** `io.github.davidonchik.Rustify`, with a `.flatpak` bundle attached to each GitHub Release and a Flathub-ready manifest in `packaging/flatpak/`
 - **Snap Store:** `rustify` from `snap/snapcraft.yaml`, with a `.snap` bundle attached to each release and stable upload when `SNAPCRAFT_STORE_CREDENTIALS` is configured
-- **Nix / NixOS:** `nix run github:Davidonchik/rustify`
+- **Nix / NixOS:** `nix run github:vetcuongje-boop/rustify`
 
 The packages share the desktop entry, icon, and AppStream metainfo for `io.github.davidonchik.Rustify`. See [LINUX.md](LINUX.md#package-repositories-and-stores) for package names, installation commands, required secrets, and the one-time Flathub/Snap/AUR setup steps.
 
@@ -192,13 +204,13 @@ The packages share the desktop entry, icon, and AppStream metainfo for `io.githu
 - [Spotify Connect (beta)](#spotify-connect-beta) for two-way playback control and device switching;
 - GitHub Releases auto-updates in an iOS-style sheet: **Update Now / Not Now**, download progress/pause, and SHA-256 verification;
 - one running copy: launching Rustify again brings the open window forward, and reinstalling closes it automatically;
-- Windows: per-user installer and portable `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, Flatpak, Snap, AUR, and NixOS/Nix flake; macOS: universal `.dmg` and `.zip`.
+- Windows: per-user installer and portable `.exe`; Linux: `.deb`, `.rpm`, `.pkg.tar.zst`, AppImage, `.tar.gz`, Flatpak, Snap, AUR, and NixOS/Nix flake; macOS: universal `.dmg` and `.zip`; iOS/iPadOS: a sideloadable unsigned IPA (see [iOS notes](IOS.md)).
 
 ## Discord Rich Presence
 
 Open the Discord desktop app and enable **Settings → Discord Rich Presence → Share listening activity** in Rustify. Rustify uses its registered Discord application (`1583970475883626640`) through [Discord's desktop RPC](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence#rich-presence-without-authentication). No bot token or separate launcher is needed.
 
-The activity shows the title, artist, and playback progress. For public Spotify tracks and episodes, click the title or cover art to open Spotify. The **GitHub** button opens the [Rustify repository](https://github.com/Davidonchik/rustify). Discord only shows this button to other viewers. Pausing hides the timer, and stopping playback clears the activity. Discord's Activity Privacy settings control who can see it.
+The activity shows the title, artist, and playback progress. For public Spotify tracks and episodes, click the title or cover art to open Spotify. The **GitHub** button opens the [Rustify repository](https://github.com/vetcuongje-boop/rustify). Discord only shows this button to other viewers. Pausing hides the timer, and stopping playback clears the activity. Discord's Activity Privacy settings control who can see it.
 
 Spotify Connect reports playback as a regular session, so completed plays can appear in Spotify listening history, Last.fm, Wrapped, and Spotify's own Discord integration. Rustify's Discord Rich Presence shows the Rustify activity.
 
@@ -237,6 +249,7 @@ Updates replace `Rustify.exe` in place and show a short list of changes once on 
 | Windows | `cargo build --locked --release --workspace`, then run `target\release\Rustify.exe`. Run `.\scripts\package-windows.ps1` to create both downloads in `dist\windows`. |
 | Linux | Build from source with `cargo build --release --workspace`; dependencies and run notes are in [LINUX.md](LINUX.md) |
 | macOS | The GitHub Actions workflow `.github/workflows/release.yml` builds universal `.app`/`.dmg`/`.zip` bundles; see [MACOS.md](MACOS.md) |
+| iOS and iPadOS 14+ | An unsigned IPA from `.github/workflows/ios.yml` and the Releases page; see [IOS.md](IOS.md) |
 
 ## Building from source
 

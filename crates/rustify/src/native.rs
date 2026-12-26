@@ -29,7 +29,7 @@ pub fn tune_allocator() {
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 pub fn tune_allocator() {}
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
 pub fn pick_folder() -> Option<String> {
     use std::process::Command;
     for (bin, args) in [
@@ -48,6 +48,160 @@ pub fn pick_folder() -> Option<String> {
         }
     }
     None
+}
+
+/// The songs in here can be loaded again, so they do not belong into the iCloud backup of a phone.
+#[cfg(target_os = "ios")]
+pub fn keep_out_of_backups(dir: &std::path::Path) {
+    use objc2_foundation::{NSNumber, NSString, NSURLIsExcludedFromBackupKey, NSURL};
+    let _ = std::fs::create_dir_all(dir);
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+    let yes = NSNumber::numberWithBool(true);
+    // SAFETY: this key takes a boolean number.
+    let _ = unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) };
+}
+
+/// A phone has no terminal. The reason of a crash goes to where the Files app shows it, as
+/// `rustify-crash.txt`. Only the last few are kept.
+#[cfg(target_os = "ios")]
+pub fn note_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(folder) = pick_folder() {
+            let path = std::path::Path::new(&folder).join("rustify-crash.txt");
+            let old = std::fs::read_to_string(&path).unwrap_or_default();
+            let trace = std::backtrace::Backtrace::force_capture();
+            let mut all = format!("Rustify {}\n{info}\n{trace}\n\n{old}", env!("CARGO_PKG_VERSION"));
+            all.truncate((0..=all.len().min(60_000)).rev().find(|n| all.is_char_boundary(*n)).unwrap_or(0));
+            let _ = std::fs::write(path, all);
+        }
+        usual(info)
+    }));
+}
+
+/// The folder that the Files app and Finder show for Rustify. An app sees no other files.
+#[cfg(target_os = "ios")]
+pub fn pick_folder() -> Option<String> {
+    let folder = std::path::Path::new(&std::env::var_os("HOME")?).join("Documents");
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "ios")]
+pub fn pick_image() -> Option<String> {
+    None
+}
+
+/// Where picked music files are copied to before the scan registers them.
+#[cfg(target_os = "ios")]
+pub fn import_folder() -> std::path::PathBuf {
+    std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join("Documents")
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn import_folder() -> std::path::PathBuf {
+    rustify_core::user_data::data_dir().join("imported")
+}
+
+/// Audio files picked with the system dialog. Empty when cancelled. On iOS
+/// the picker is presented by the UI layer instead (see `worker::Jobs`).
+#[cfg(not(target_os = "ios"))]
+pub fn pick_files() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        return pick_files_windows();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return pick_files_macos();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        return pick_files_linux();
+    }
+}
+
+#[cfg(windows)]
+fn pick_files_windows() -> Vec<String> {
+    std::thread::spawn(|| unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let _apt = Apartment;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog
+            .SetOptions(
+                FOS_FORCEFILESYSTEM
+                    | FOS_PATHMUSTEXIST
+                    // FOS_ALLOWMULTILINGSELECT: in windows 0.62 it lives in
+                    // the feature-gated Shell::Common module, outside the
+                    // Shell glob used here, so pass its bit (0x200) directly.
+                    | FILEOPENDIALOGOPTIONS(0x0000_0200),
+            )
+            .ok()?;
+        dialog.Show(None).ok()?;
+        let results: IShellItemArray = dialog.GetResults().ok()?;
+        let mut out = Vec::new();
+        // Past the last item the array answers with an error, which ends
+        // the walk without depending on a count call.
+        for i in 0..100_000u32 {
+            let Ok(item) = results.GetItemAt(i) else { break };
+            let item: IShellItem = item;
+            let Ok(path) = item.GetDisplayName(SIGDN_FILESYSPATH) else { continue };
+            if let Ok(text) = path.to_string() {
+                out.push(text);
+            }
+            CoTaskMemFree(Some(path.0.cast()));
+        }
+        if out.is_empty() { None } else { Some(out) }
+    })
+    .join()
+    .ok()
+    .flatten()
+    .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn pick_files_macos() -> Vec<String> {
+    use std::process::Command;
+    let prompt = crate::i18n::tr("Choose music files");
+    let script = format!("set files to choose file with prompt \"{prompt}\" with multiple selections allowed\nset out to \"\"\nrepeat with f in files\nset out to out & POSIX path of f & linefeed\nend repeat\nreturn out");
+    let Ok(out) = Command::new("osascript").args(["-e", script.as_str()]).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
+fn pick_files_linux() -> Vec<String> {
+    use std::process::Command;
+    let zenity_filter = "--file-filter=Audio | *.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac *.mp4 *.m4v *.zip".to_string();
+    for (bin, args) in [
+        ("zenity", vec!["--file-selection", "--multiple", "--separator=\n", zenity_filter.as_str()]),
+        ("kdialog", vec!["--getopenfilename", ".", "Audio (*.mp3 *.flac *.ogg *.oga *.wav *.m4a *.aac *.mp4 *.m4v *.zip)"]),
+    ] {
+        let Ok(out) = Command::new(bin).args(&args).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let paths: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !paths.is_empty() {
+            return paths;
+        }
+    }
+    Vec::new()
 }
 
 #[cfg(target_os = "macos")]
@@ -156,7 +310,7 @@ pub fn pick_image() -> Option<String> {
     .flatten()
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "ios")))]
 pub fn pick_image() -> Option<String> {
     use std::process::Command;
     for (bin, args) in [

@@ -287,6 +287,195 @@ pub fn probe_duration_ms(path: &Path) -> Option<u64> {
     }
 }
 
+/// `(title, artist, album)` read straight from the file's own tags.
+/// ID3v2 (with an ID3v1 fallback) for MP3, Vorbis comments for FLAC. Other
+/// formats return nothing and keep the filename reading. Hand-rolled on
+/// purpose: it touches only bounded header bytes and never the audio.
+pub fn probe_tags(path: &Path) -> (Option<String>, Option<String>, Option<String>) {
+    match extension_of(path).as_str() {
+        "mp3" => id3_tags(path),
+        "flac" => flac_tags(path),
+        _ => (None, None, None),
+    }
+}
+
+fn clean_tag(s: String) -> Option<String> {
+    let s = s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| *b as char).collect()
+}
+
+fn utf16_units(bytes: &[u8], little: bool) -> Vec<u16> {
+    bytes
+        .chunks_exact(2)
+        .map(|c| {
+            if little {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+        .collect()
+}
+
+fn id3_text(payload: &[u8]) -> Option<String> {
+    let (enc, rest) = payload.split_first()?;
+    let s = match enc {
+        0 => latin1(rest),
+        1 => {
+            let (little, body) = if rest.starts_with(&[0xFF, 0xFE]) {
+                (true, &rest[2..])
+            } else if rest.starts_with(&[0xFE, 0xFF]) {
+                (false, &rest[2..])
+            } else {
+                (true, rest)
+            };
+            String::from_utf16_lossy(&utf16_units(body, little))
+        }
+        2 => String::from_utf16_lossy(&utf16_units(rest, false)),
+        _ => String::from_utf8_lossy(rest).into_owned(),
+    };
+    // One value: anything past the first NUL is another field sharing the frame.
+    clean_tag(s.split('\0').next().unwrap_or(&s).to_string())
+}
+
+fn id3_tags(path: &Path) -> (Option<String>, Option<String>, Option<String>) {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(_) => return (None, None, None),
+    };
+    let mut head = [0u8; 10];
+    if file.read_exact(&mut head).is_ok() && &head[..3] == b"ID3" {
+        let v4 = head[3] >= 4;
+        let synchsafe = |b: &[u8]| {
+            b.iter().fold(0usize, |n, x| (n << 7) | (*x & 0x7F) as usize)
+        };
+        let total = synchsafe(&head[6..10]).min(2 * 1024 * 1024);
+        let mut body = vec![0u8; total];
+        if file.read_exact(&mut body).is_ok() {
+            let mut title = None;
+            let mut artist = None;
+            let mut album = None;
+            let mut at = 0usize;
+            while at + 10 <= body.len() {
+                let id = &body[at..at + 4];
+                if id.iter().all(|b| *b == 0) {
+                    break;
+                }
+                let size = if v4 {
+                    synchsafe(&body[at + 4..at + 8])
+                } else {
+                    u32::from_be_bytes([body[at + 4], body[at + 5], body[at + 6], body[at + 7]]) as usize
+                };
+                let start = at + 10;
+                let end = (start + size).min(body.len());
+                if size > 0 && end > start {
+                    let value = id3_text(&body[start..end]);
+                    match id {
+                        b"TIT2" => title = title.or(value),
+                        b"TPE1" => artist = artist.or(value),
+                        b"TALB" => album = album.or(value),
+                        _ => {}
+                    }
+                }
+                at = if size == 0 { break } else { end };
+            }
+            if title.is_some() || artist.is_some() || album.is_some() {
+                return (title, artist, album);
+            }
+        }
+    }
+    // ID3v1 trailer: a fixed 128-byte record at the end of the file.
+    let len = match file.metadata() {
+        Ok(m) => m.len(),
+        Err(_) => return (None, None, None),
+    };
+    if len < 128 || file.seek(SeekFrom::End(-128)).is_err() {
+        return (None, None, None);
+    }
+    let mut tag = [0u8; 128];
+    if file.read_exact(&mut tag).is_err() || &tag[..3] != b"TAG" {
+        return (None, None, None);
+    }
+    let field = |r: std::ops::Range<usize>| clean_tag(latin1(&tag[r]).trim_end_matches(|c: char| c == '\0' || c.is_whitespace()).to_string());
+    (field(3..33), field(33..63), field(63..93))
+}
+
+fn flac_tags(path: &Path) -> (Option<String>, Option<String>, Option<String>) {
+    use std::io::Read;
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(_) => return (None, None, None),
+    };
+    let mut magic = [0u8; 4];
+    if file.read_exact(&mut magic).is_err() || &magic != b"fLaC" {
+        return (None, None, None);
+    }
+    let mut title = None;
+    let mut artist = None;
+    let mut album = None;
+    loop {
+        let mut hdr = [0u8; 4];
+        if file.read_exact(&mut hdr).is_err() {
+            break;
+        }
+        let last = hdr[0] & 0x80 != 0;
+        let kind = hdr[0] & 0x7F;
+        let size = ((hdr[1] as usize) << 16) | ((hdr[2] as usize) << 8) | hdr[3] as usize;
+        if kind == 4 && size <= 1024 * 1024 {
+            let mut body = vec![0u8; size];
+            if file.read_exact(&mut body).is_ok() {
+                let rd32 = |b: &[u8], at: usize| -> usize {
+                    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize
+                };
+                let mut at = 0usize;
+                if at + 4 <= body.len() {
+                    at += 4 + rd32(&body, at).min(body.len());
+                }
+                if at + 4 <= body.len() {
+                    let count = rd32(&body, at);
+                    at += 4;
+                    for _ in 0..count {
+                        if at + 4 > body.len() {
+                            break;
+                        }
+                        let n = rd32(&body, at);
+                        at += 4;
+                        if at + n > body.len() {
+                            break;
+                        }
+                        if let Ok(entry) = std::str::from_utf8(&body[at..at + n]) {
+                            if let Some((key, value)) = entry.split_once('=') {
+                                let value = clean_tag(value.to_string());
+                                match key.to_ascii_uppercase().as_str() {
+                                    "TITLE" => title = title.or(value),
+                                    "ARTIST" => artist = artist.or(value),
+                                    "ALBUM" => album = album.or(value),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        at += n;
+                    }
+                }
+            }
+        } else {
+            use std::io::Seek;
+            if file.seek(SeekFrom::Current(size as i64)).is_err() {
+                break;
+            }
+        }
+        if last {
+            break;
+        }
+    }
+    (title, artist, album)
+}
+
 fn embedded_cover_path_allowed(path: &Path) -> bool {
     use std::path::Component;
     let Some(text) = path.to_str() else { return false };

@@ -11,7 +11,44 @@ pub struct Stage {
     pub mode: usize,
     /// Direction the listener skipped in, until the next track arrives.
     requested: i8,
+    /// Smoothed bounce amount for the cover, 0..1.
+    bounce_v: f32,
+    /// Decaying peaks the raw tap levels are normalized against.
+    bounce_peak_full: f32,
+    bounce_peak_bass: f32,
+    /// Slow average of the normalized full level; beats rise above it.
+    bounce_avg: f32,
+    /// Decaying pulse fired by each detected onset.
+    bounce_pulse: f32,
+    bounce_prev: f32,
+    /// Last envelope update and last detected beat, in context time.
+    bounce_at: f64,
+    bounce_beat_at: f64,
 }
+/// Name of a cover-bounce mode (see `Extras::bounce`), for the tool button
+/// tooltip and the toast shown when cycling.
+/// Label of a playback-speed percent, for the tempo chip and its toast.
+fn speed_label(pct: u16) -> &'static str {
+    match pct {
+        50 => "0.5×",
+        75 => "0.75×",
+        125 => "1.25×",
+        150 => "1.5×",
+        200 => "2×",
+        _ => "1×",
+    }
+}
+
+fn bounce_name(mode: u8) -> &'static str {
+    match mode {
+        1 => "Bounce: Music",
+        2 => "Bounce: Bass",
+        3 => "Bounce: Beat",
+        4 => "Bounce: All",
+        _ => "Bounce: Off",
+    }
+}
+
 pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
     let x = ((time - start) / duration).clamp(0., 1.) as f32;
     1. - (1. - x).powi(3) * (1. + 3. * x)
@@ -66,6 +103,13 @@ fn draw_connect_active(
     );
     ui.opacity = old;
 }
+/// Where a horizontal drag on the artwork lands: about 120 ms of song per
+/// point travelled, clamped to the track.
+fn scrub_target(position_ms: u64, duration_ms: u64, dx: f32) -> u64 {
+    let target = position_ms as i64 + (dx * 120.) as i64;
+    target.clamp(0, duration_ms as i64).max(0) as u64
+}
+
 impl Desk {
     pub fn skip(&mut self, step: i8) {
         self.v.stage.requested = step;
@@ -116,7 +160,7 @@ impl Desk {
         text(
             ui,
             sub(a, 47., 0., a.width() - 96., 54.),
-            tr("This computer"),
+            tr(THIS_DEVICE),
             16.,
             Weight::Bold,
             WHITE,
@@ -545,11 +589,133 @@ impl Desk {
             self.now_cover(ui, a)
         }
     }
-    /// The artwork of the big player: a press plays or pauses.
+    /// How strongly the cover bounces right now, 0..1, following the
+    /// mode the listener picked (off, music, bass, beat or all of them).
+    /// Levels come from the equalizer tap after the EQ, before volume;
+    /// a peak-normalized envelope makes quiet and loud songs bounce
+    /// alike, and onsets over the slow average fire the beat pulse.
+    fn bounce_amount(&mut self, ctx: &mut Context) -> f32 {
+        let mode = self.extra.bounce;
+        let raw = if mode != 0 && self.audio.is_playing() && !ctx.theme.reduce_motion {
+            Some(self.player.equalizer().tap_levels())
+        } else {
+            None
+        };
+        let st = &mut self.v.stage;
+        let dt = (ctx.time - st.bounce_at).clamp(0.0, 0.1) as f32;
+        st.bounce_at = ctx.time;
+        let Some((full_raw, bass_raw)) = raw else {
+            st.bounce_pulse *= (-dt * 6.0).exp();
+            st.bounce_v *= (-dt * 10.0).exp();
+            if st.bounce_v < 0.002 {
+                st.bounce_v = 0.;
+            }
+            return st.bounce_v;
+        };
+        let decay = (-dt * 0.7).exp();
+        st.bounce_peak_full = (st.bounce_peak_full * decay).max(full_raw).max(0.02);
+        st.bounce_peak_bass = (st.bounce_peak_bass * decay).max(bass_raw).max(0.02);
+        let full = (full_raw / st.bounce_peak_full).clamp(0., 1.);
+        let bass = (bass_raw / st.bounce_peak_bass).clamp(0., 1.);
+        st.bounce_avg += (full - st.bounce_avg) * (1. - (-dt * 2.0).exp());
+        if full > st.bounce_avg * 1.3 + 0.05
+            && full > st.bounce_prev
+            && ctx.time - st.bounce_beat_at > 0.09
+        {
+            st.bounce_pulse = 1.;
+            st.bounce_beat_at = ctx.time;
+        }
+        st.bounce_prev = full;
+        st.bounce_pulse *= (-dt * 5.0).exp();
+        let target = match mode {
+            1 => full,
+            2 => bass,
+            3 => st.bounce_pulse * (0.35 + 0.65 * bass),
+            _ => (0.45 * full + 0.35 * bass + 0.5 * st.bounce_pulse).clamp(0., 1.),
+        };
+        let k = 1. - (-dt * if target > st.bounce_v { 24. } else { 8. }).exp();
+        st.bounce_v += (target - st.bounce_v) * k;
+        if st.bounce_v > 0.003 || st.bounce_pulse > 0.003 {
+            ctx.request_repaint();
+        }
+        st.bounce_v
+    }
+
+    /// The artwork of the big player. A tap plays or pauses; a quick flick
+    /// left or right changes song; a quick flick up goes to the next song
+    /// and a quick flick down to the previous one, like swiping through a
+    /// feed; a slower sideways drag scrubs, with the landing time shown on
+    /// the cover while it travels; a long drag down closes the player,
+    /// like the chevron above it. When the bounce tool is on, the cover
+    /// also breathes with the music around its center.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
-        self.now_art(ui, a);
+        let drag_id = ui.make_id("art").with("swipe");
+        let drag = ui.interact(drag_id, a, Sense::Drag);
+        let mut st: ArtSwipe = ui.ctx.get(drag_id);
+        if drag.pressed {
+            if let Some(p) = drag.pointer {
+                st = ArtSwipe { active: true, x: p.x, y: p.y, dx: 0., dy: 0., at: ui.ctx.time };
+            }
+        }
+        if drag.held {
+            if let Some(p) = drag.pointer {
+                st.dx = p.x - st.x;
+                st.dy = p.y - st.y;
+            }
+            if st.active && (st.dx.abs() > 4. || st.dy.abs() > 4.) {
+                ui.ctx.request_repaint();
+            }
+        }
+        // Where the cover is drawn: following the finger on a drag
+        // (mostly vertically) and breathing with the bounce around its
+        // center. The hit rect above stays unmoved.
+        let bounce = self.bounce_amount(ui.ctx);
+        let follow = if st.active {
+            vec2(
+                (st.dx * 0.22).clamp(-a.width() * 0.3, a.width() * 0.3),
+                (st.dy * 0.6).clamp(-a.height() * 0.45, a.height() * 0.45),
+            )
+        } else {
+            vec2(0., 0.)
+        };
+        let grown = a.width() * (1. + bounce * 0.055);
+        self.now_art(ui, Rect::from_center_size(a.center() + follow, vec2(grown, grown)));
+        if drag.held && st.active && st.dx.abs() > 26. && st.dx.abs() >= st.dy.abs() {
+            let target = scrub_target(self.audio.position_ms, self.audio.duration_ms, st.dx);
+            let label = format_ms(target);
+            let w = ui.ctx.measure(&label, 16., Weight::Semibold).x + 48.;
+            let chip = Rect::from_center_size(a.center(), vec2(w, 38.));
+            let mut p = ui.painter();
+            p.fill(chip, Corner::Capsule, Color::black(0.55));
+            p.icon(
+                vec2(chip.left() + 17., chip.center().y),
+                16.,
+                if st.dx > 0. { Icon::SkipForward } else { Icon::SkipBack },
+                WHITE,
+            );
+            center(ui, sub(chip, 26., 0., w - 26., 38.), &label, 16., Weight::Semibold, WHITE);
+        }
+        let swiped = st.active && (st.dx.abs() > 26. || st.dy.abs() > 26.);
+        if drag.released && st.active {
+            let quick = ui.ctx.time - st.at < 0.45;
+            if quick && st.dy.abs() > 110. && st.dy.abs() >= st.dx.abs() {
+                // A quick swipe up is the next song and a quick swipe
+                // down the previous one, like swiping through a feed.
+                self.skip(if st.dy < 0. { 1 } else { -1 });
+            } else if quick && st.dx.abs() >= 110. {
+                self.skip(if st.dx < 0. { 1 } else { -1 });
+            } else if st.dy > a.height() * 0.35 {
+                // A long, slower drag down still closes the player.
+                self.v.expanded = false;
+                self.v.fullscreen = false;
+            } else if st.dx.abs() > 26. {
+                self.seek_active(scrub_target(self.audio.position_ms, self.audio.duration_ms, st.dx));
+            }
+            st.active = false;
+        }
+        ui.ctx.set(drag_id, st);
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
-        if r.clicked() {
+        if r.clicked() && !swiped {
             self.toggle()
         } else if r.secondary_clicked {
             self.song_menu(ui.ctx)
@@ -602,8 +768,31 @@ impl Desk {
         }
         self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
+        self.volume(ui, sub(a, -6., y + 1., (w - 232.).clamp(48., 170.), 34.));
         let words = self.v.stage.mode == 1;
+        let speed_pct = self.extra.speed_percent();
+        if chip(ui, "stage-speed", sub(a, w - 226., y + 3., 42., 30.), speed_label(speed_pct), 13., speed_pct != 100) {
+            let next = match speed_pct {
+                50 => 75,
+                75 => 100,
+                100 => 125,
+                125 => 150,
+                150 => 200,
+                _ => 50,
+            };
+            self.extra.speed = next;
+            self.player.equalizer().set_speed(next as f32 / 100.);
+            self.save();
+            ui.ctx.toast(Some(Icon::Clock), format!("{}: {}", tr("Speed"), speed_label(next)));
+        }
+        if icon(ui, "stage-bounce", sub(a, w - 180., y, 36., 36.), Icon::Wave, tr(bounce_name(self.extra.bounce)), self.extra.bounce != 0) {
+            self.extra.bounce = (self.extra.bounce + 1) % 5;
+            self.save();
+            ui.ctx.toast(Some(Icon::Wave), tr(bounce_name(self.extra.bounce)));
+        }
+        if icon(ui, "stage-eq", sub(a, w - 144., y, 36., 36.), Icon::Sliders, tr("Equalizer"), self.v.pane == Pane::Equalizer) {
+            self.flip(Pane::Equalizer)
+        }
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })
         }

@@ -1,8 +1,8 @@
-//! Platform transport controls: Windows SMTC, Linux MPRIS2 D-Bus and macOS
-//! Now Playing / remote commands.
+//! Platform transport controls: Windows SMTC, Linux MPRIS2 D-Bus and the Now
+//! Playing / remote commands of macOS and iOS.
 #[cfg(windows)]
 use super::*;
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 use super::*;
 
 #[cfg(windows)]
@@ -657,8 +657,8 @@ mod linux {
 #[cfg(target_os = "linux")]
 pub use linux::Media;
 
-#[cfg(target_os = "macos")]
-mod macos {
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -679,6 +679,73 @@ mod macos {
     type Event = NonNull<MPRemoteCommandEvent>;
     type Status = MPRemoteCommandHandlerStatus;
 
+    /// The cover on the lock screen and in Control Center.
+    #[cfg(target_os = "ios")]
+    mod cover {
+        use block2::RcBlock;
+        use objc2::encode::{Encode, Encoding};
+        use objc2::rc::{Allocated, Retained};
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        use objc2_foundation::NSData;
+        use std::sync::{Arc, Mutex};
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Size {
+            width: f64,
+            height: f64,
+        }
+        unsafe impl Encode for Size {
+            const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+        }
+
+        #[derive(Default)]
+        pub struct Cover {
+            url: Option<String>,
+            file: Arc<Mutex<Option<(String, Vec<u8>)>>>,
+            pub art: Option<Retained<AnyObject>>,
+        }
+
+        impl Cover {
+            /// True when the picture has changed since the last call.
+            pub fn follow(&mut self, url: Option<String>, jobs: &crate::Jobs) -> bool {
+                if self.url != url {
+                    if let Some(url) = &url {
+                        jobs.cover_for_system(url.clone(), self.file.clone())
+                    }
+                    self.url = url;
+                    self.art = None;
+                    return true;
+                }
+                let file = self.file.lock().unwrap_or_else(|e| e.into_inner()).take();
+                match file {
+                    // One that took longer than its song.
+                    Some((url, _)) if self.url.as_deref() != Some(url.as_str()) => false,
+                    Some((_, file)) => {
+                        self.art = artwork(&file);
+                        self.art.is_some()
+                    }
+                    None => false,
+                }
+            }
+        }
+
+        fn artwork(file: &[u8]) -> Option<Retained<AnyObject>> {
+            let data = NSData::with_bytes(file);
+            unsafe {
+                let image: Option<Retained<AnyObject>> = msg_send![class!(UIImage), imageWithData: &*data];
+                let image = image?;
+                let size: Size = msg_send![&*image, size];
+                // The system asks for it on any thread. A UIImage does not change, so that is fine.
+                let block: RcBlock<dyn Fn(Size) -> *mut AnyObject> =
+                    RcBlock::new(move |_: Size| Retained::autorelease_return(image.clone()));
+                let art: Allocated<AnyObject> = msg_send![class!(MPMediaItemArtwork), alloc];
+                msg_send![art, initWithBoundsSize: size, requestHandler: &*block]
+            }
+        }
+    }
+
     struct CommandTarget {
         command: Retained<MPRemoteCommand>,
         target: Retained<AnyObject>,
@@ -691,6 +758,10 @@ mod macos {
         last_status: u8,
         last_duration_ms: u64,
         at: u64,
+        #[cfg(target_os = "ios")]
+        cover: cover::Cover,
+        #[cfg(target_os = "ios")]
+        cover_changed: bool,
         pub direction: Arc<AtomicI8>,
     }
 
@@ -733,6 +804,10 @@ mod macos {
                 last_status: 0,
                 last_duration_ms: 0,
                 at: 0,
+                #[cfg(target_os = "ios")]
+                cover: cover::Cover::default(),
+                #[cfg(target_os = "ios")]
+                cover_changed: false,
                 direction: Arc::new(AtomicI8::new(0)),
             };
 
@@ -798,6 +873,13 @@ mod macos {
             Some(media)
         }
 
+        /// Call it before [`Self::sync`].
+        #[cfg(target_os = "ios")]
+        pub fn sync_cover(&mut self, a: &PlayerState, jobs: &crate::Jobs) {
+            let url = a.now_playing.as_ref().and_then(|song| song.art.pick(600));
+            self.cover_changed |= self.cover.follow(url, jobs)
+        }
+
         pub fn sync(&mut self, a: &PlayerState) -> Result<(), ()> {
             let Some(song) = &a.now_playing else {
                 if self.last_status != 0 {
@@ -838,6 +920,8 @@ mod macos {
                 || self.last_duration_ms != song.duration_ms;
             let changed_status = self.last_status != status;
             let position_drift = self.at.abs_diff(a.position_ms) >= 1000;
+            #[cfg(target_os = "ios")]
+            let changed_track = changed_track || std::mem::take(&mut self.cover_changed);
             if changed_track || changed_status || position_drift {
                 let playing = status == 1;
                 let title = NSString::from_str(&song.title);
@@ -868,6 +952,11 @@ mod macos {
                         values.push(NSString::from_str(&album.name).into());
                     }
                 }
+                #[cfg(target_os = "ios")]
+                if let Some(art) = &self.cover.art {
+                    keys.push(unsafe { &*objc2_media_player::MPMediaItemPropertyArtwork });
+                    values.push(art.clone());
+                }
                 let info: Retained<NSDictionary<NSString, AnyObject>> =
                     NSDictionary::from_retained_objects(&keys, &values);
                 unsafe {
@@ -888,15 +977,15 @@ mod macos {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub use macos::Media;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple::Media;
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 pub struct Media {
     pub direction: Arc<std::sync::atomic::AtomicI8>,
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos", target_os = "ios")))]
 impl Media {
     pub fn start(_w: &Window, _player: &Player) -> Option<Self> {
         None

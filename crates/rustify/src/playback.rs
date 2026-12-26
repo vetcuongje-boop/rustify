@@ -714,7 +714,7 @@ impl Desk {
         // Another device may not tell what it plays from. The label is then a phrase already.
         let on_device = tf("Playing on {device}", &[("device", "")]);
         if label.starts_with(&on_device)
-            || (*label == tr("This computer"))
+            || (*label == tr(THIS_DEVICE))
             || (*label == tr("Connect"))
         {
             label.clone()
@@ -775,7 +775,7 @@ impl Desk {
                     close = true
                 }
             }
-            if self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
+            if !MOBILE && self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
                 self.extra.canvas ^= true;
                 self.save()
             }
@@ -786,7 +786,7 @@ impl Desk {
                 close = true
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
-            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
+            if !self.v.phone && !MOBILE && ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
                 self.full_screen();
                 close = true
             }
@@ -821,7 +821,8 @@ impl Desk {
         let w = a.width() - 44.;
         if let Some(at) = tabs.iter().position(|p| *p == pane) {
             let mut n = at;
-            let tab_labels = [tr("Queue tab"), tr("Lyrics tab"), tr("Details tab")];
+            // The key says that it is a tab, for the translators. English has no other text for it.
+            let tab_labels = ["Queue tab", "Lyrics tab", "Details tab"].map(|key| tr(key).trim_end_matches(" tab"));
             let natural: f32 = tab_labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
             let scale = (w / natural.max(1.)).min(1.);
             ui.in_rect("tabs", sub(a, 0., 1., w, 34.), |ui| {
@@ -831,12 +832,24 @@ impl Desk {
                 self.v.pane = tabs[n]
             }
         } else {
-            text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
+            text(
+                ui,
+                sub(a, 4., 0., w, 36.),
+                match pane {
+                    Pane::Connect => tr("Devices"),
+                    Pane::Equalizer => tr("Equalizer"),
+                    _ => tr("Audio output"),
+                },
+                17.,
+                Weight::Bold,
+                WHITE,
+            )
         }
         if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
             self.v.pane = Pane::None
         }
         match pane {
+            Pane::Equalizer => self.equalizer(ui),
             Pane::Queue => self.queue(ui),
             Pane::Details => self.details(ui),
             Pane::Connect => self.connect_pane(ui),

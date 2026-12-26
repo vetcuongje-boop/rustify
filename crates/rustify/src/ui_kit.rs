@@ -58,7 +58,10 @@ impl Look {
     pub fn of(skin: Skin) -> Self {
         match skin {
             Skin::Glass => Self::default(),
-            Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
+            // Turning the glass version off turns it off: no blur radius is
+            // carried over, so nothing downstream can quietly keep paying
+            // for backdrop capture and blur passes.
+            Skin::Spotify => Self { blur: 0., tint: 0., radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
@@ -66,6 +69,34 @@ impl Look {
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
         ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
+        ctx.theme.reduce_transparency = css::spotify();
+        // iOS 26 and later draw their own liquid glass with a deeper curved
+        // edge, colour separation at the rim and a longer wobble. The same
+        // passes can bend further there: absolute values from the presets,
+        // so applying this every frame cannot compound them. Below iOS 26
+        // the presets stay as they are.
+        #[cfg(target_os = "ios")]
+        if !css::spotify() && rust_glass::os_major() >= 26 {
+            let (thick, regular) = (Material::THICK, Material::REGULAR);
+            ctx.theme.thick = Material {
+                refraction: thick.refraction * 1.35,
+                depth: thick.depth * 1.25,
+                dispersion: 0.22,
+                liquidity: 0.75,
+                rim: thick.rim * 1.15,
+                ..thick
+            };
+            ctx.theme.thick.blur = self.blur;
+            ctx.theme.regular = Material {
+                refraction: regular.refraction * 1.35,
+                depth: regular.depth * 1.25,
+                dispersion: 0.22,
+                liquidity: 0.75,
+                rim: regular.rim * 1.15,
+                ..regular
+            };
+            ctx.theme.regular.blur = self.blur * 0.75;
+        }
     }
 }
 pub fn glow(ctx: &mut Context) -> ImageId {
@@ -105,9 +136,9 @@ pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
 pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel {
     let area = Rect::from_center_size(
         screen.center() + vec2(0., offset + 15. * (1. - t)),
-        vec2(534., 422.),
+        vec2(534f32.min(screen.width() - 24.), 422.),
     );
-    Panel::new(id, area).corner(36.).padding(29.).presence(t)
+    Panel::new(id, area).corner(36.).padding(if area.width() < 500. { 20. } else { 29. }).presence(t)
 }
 
 pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bool) {
@@ -126,6 +157,9 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
     let mut p = ui.painter();
     for i in -19i32..=19 {
         let n = i.abs() as f32;
+        if n > 2. && 26. + 10. * n > w * 0.5 {
+            continue;
+        }
         let (x, width, height, alpha) = if n <= 2. {
             (i as f32 * 11., 7.8, [58., 39., 20.][n as usize], 1.)
         } else {
@@ -158,8 +192,8 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
         );
     }
     drop(p);
-    center(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
-    center(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
+    center_whole(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
+    center_whole(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
 }
 
 pub fn row(ui: &mut Ui, h: f32) -> Rect {
@@ -186,6 +220,41 @@ fn themed_text_color(c: Color) -> Color {
 }
 pub fn text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), false)
+}
+/// Text in the middle of `a` that is not cut where it has no room. It wraps, and then it shrinks.
+pub fn center_whole(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
+    if ui.ctx.measure(s, size, weight).x <= a.width() {
+        return center(ui, a, s, size, weight, c);
+    }
+    // A long title is easier to read smaller than on two lines.
+    let one = (size * a.width() / ui.ctx.measure(s, size, weight).x).floor();
+    if one >= 14. && one >= size * 0.7 {
+        return center(ui, a, s, one, weight, c);
+    }
+    let mut size = if size > 20. { (size * 0.75).round() } else { size };
+    let lines = loop {
+        let mut lines: Vec<String> = vec![String::new()];
+        for word in s.split_whitespace() {
+            let last = lines.last().map_or("", String::as_str);
+            let longer = if last.is_empty() { word.to_string() } else { format!("{last} {word}") };
+            if last.is_empty() || ui.ctx.measure(&longer, size, weight).x <= a.width() {
+                if let Some(last) = lines.last_mut() {
+                    *last = longer
+                }
+            } else {
+                lines.push(word.into())
+            }
+        }
+        if lines.len() <= 2 || size <= 10. {
+            break lines;
+        }
+        size -= 1.
+    };
+    let line = size * 1.25;
+    let top = a.center().y - line * lines.len() as f32 * 0.5;
+    for (n, words) in lines.iter().enumerate() {
+        center(ui, rect(a.left(), top + line * n as f32, a.width(), line), words, size, weight, c)
+    }
 }
 pub fn center(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), true)
@@ -959,7 +1028,8 @@ pub fn cells(ui: &mut Ui, n: usize, cols: usize, gap: Vec2, h: f32) -> Vec<(usiz
     let a = row(ui, (lines as f32 * (h + gap.y) - gap.y).max(0.));
     let w = (a.width() + gap.x) / cols as f32 - gap.x;
     let line = |y: f32| ((y - a.top()) / (h + gap.y)).max(0.);
-    let (first, last) = (line(ui.clip.top()).floor() as usize, line(ui.clip.bottom()).ceil() as usize);
+    let first = (line(ui.clip.top()).floor() as usize).saturating_sub(1);
+    let last = line(ui.clip.bottom()).ceil() as usize + 1;
     (first * cols..(last * cols).min(n))
         .map(|i| (i, sub(a, (i % cols) as f32 * (w + gap.x), (i / cols) as f32 * (h + gap.y), w, h)))
         .filter(|(_, b)| b.intersects(&ui.clip))
@@ -998,7 +1068,7 @@ pub fn clamp(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32, lines: usi
 
 /// A message that is alone on its page does not stick to the top edge.
 pub fn lower(ui: &mut Ui) {
-    let h = ui.ctx.screen.height();
+    let h = ui.ctx.safe.height();
     ui.space((h * 0.16 / 4.).round() * 4.)
 }
 

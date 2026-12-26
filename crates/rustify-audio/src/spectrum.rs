@@ -10,6 +10,11 @@ pub(crate) struct Tap {
     ring: Box<[AtomicU64]>,
     head: AtomicUsize,
     lease: AtomicU32,
+    /// One-pole lowpass (about 150 Hz at 48 kHz) of each channel, as f32 bits.
+    lp: [AtomicU32; 2],
+    /// Slow mean squares of the mono mix and of the lowpass pair.
+    full: AtomicU32,
+    bass: AtomicU32,
 }
 impl Default for Tap {
     fn default() -> Self {
@@ -17,6 +22,9 @@ impl Default for Tap {
             ring: (0..CAP).map(|_| AtomicU64::new(0)).collect(),
             head: AtomicUsize::new(0),
             lease: AtomicU32::new(0),
+            lp: [AtomicU32::new(0), AtomicU32::new(0)],
+            full: AtomicU32::new(0),
+            bass: AtomicU32::new(0),
         }
     }
 }
@@ -32,6 +40,33 @@ impl Tap {
         let h = self.head.load(Ordering::Relaxed);
         self.ring[h % CAP].store(l | (r << 32), Ordering::Relaxed);
         self.head.store(h.wrapping_add(1), Ordering::Release);
+        // Energies for the big player's cover bounce: a mono one-pole
+        // lowpass gives the bass band with no FFT or allocation here.
+        let mut lp_energy = 0.;
+        for (c, slot) in self.lp.iter().enumerate() {
+            let x = frame.get(c).copied().unwrap_or(frame[0]);
+            let lp = f32::from_bits(slot.load(Ordering::Relaxed));
+            let lp = lp + 0.02 * (x - lp);
+            slot.store(lp.to_bits(), Ordering::Relaxed);
+            lp_energy += lp * lp;
+        }
+        let mono = 0.5 * (frame[0] + frame.get(1).copied().unwrap_or(frame[0]));
+        let full = f32::from_bits(self.full.load(Ordering::Relaxed));
+        self.full
+            .store((full + 0.002 * (mono * mono - full)).to_bits(), Ordering::Relaxed);
+        let bass = f32::from_bits(self.bass.load(Ordering::Relaxed));
+        self.bass
+            .store((bass + 0.002 * (lp_energy * 0.5 - bass)).to_bits(), Ordering::Relaxed);
+    }
+
+    /// `(full, bass)` root-mean-square levels since the tap was leased.
+    /// Leasing here keeps the callback feeding the tap while the player is
+    /// open, exactly as a spectrum read does.
+    pub fn energies(&self) -> (f32, f32) {
+        self.lease.store(24, Ordering::Relaxed);
+        let full = f32::from_bits(self.full.load(Ordering::Relaxed)).max(0.).sqrt();
+        let bass = f32::from_bits(self.bass.load(Ordering::Relaxed)).max(0.).sqrt();
+        (full, bass)
     }
 }
 pub struct Spectrum {

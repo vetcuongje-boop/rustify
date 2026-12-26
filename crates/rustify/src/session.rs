@@ -224,6 +224,10 @@ impl Desk {
             extra.search_history_v2 = true;
         }
         extra.validate_eq();
+        if !extra.bounce_init {
+            extra.bounce = 1;
+            extra.bounce_init = true;
+        }
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
@@ -233,23 +237,37 @@ impl Desk {
             api: ApiClient::from_session(&s),
             user: account.clone(),
             tx,
-            limit: Arc::new(tokio::sync::Semaphore::new(6)),
+            limit: Arc::new(tokio::sync::Semaphore::new(10)),
             tracks: Default::default(),
         };
         let cache = AudioCache::new(
             AudioCache::default_dir().dir(),
             prefs.audio_cache_limit_mb.clamp(64, 16384) * 1024 * 1024,
         );
-        let mut downloads = OfflineManifest::load_default();
-        if downloads.prune_missing(&cache) {
-            let _ = downloads.save_default();
+        let downloads = OfflineManifest::load_default();
+        // Pruning checks every pinned file on disk and orphan cleanup scans
+        // the whole cache directory. Both can take a noticeable moment with
+        // a large offline library, and neither may stand between the launch
+        // and the first frame: run them on a side thread where they only
+        // rewrite the saved manifest, never the one this session serves.
+        {
+            let mut tidy = downloads.clone();
+            let tidy_cache = cache.clone();
+            std::thread::spawn(move || {
+                if tidy.prune_missing(&tidy_cache) {
+                    let _ = tidy.save_default();
+                }
+                tidy.cleanup_orphans(&tidy_cache);
+            });
         }
-        downloads.cleanup_orphans(&cache);
         let player = Player::spawn_with(s.clone(), cache);
+        #[cfg(target_os = "ios")]
+        player.follow_interruptions();
         let audio = player.snapshot();
         player.set_volume(prefs.volume);
         player.send(PlayerCommand::SkipDjSpeech(extra.skip_dj_speech));
         player.equalizer().configure(extra.eq_config());
+        player.equalizer().set_speed(extra.speed_percent() as f32 / 100.);
         player.send(PlayerCommand::SetOutput(extra.output.clone()));
         player.set_auto_advance(prefs.auto_advance);
         player.set_blocked_artists(extra.blocked_artists.clone());
@@ -304,7 +322,8 @@ impl Desk {
             movie: Default::default(),
             mixer: Default::default(),
             updater: Default::default(),
-            news: updater::News::startup(),
+            // That window needs a wide screen, and a phone gets its versions elsewhere.
+            news: if MOBILE { None } else { updater::News::startup() },
             v: View::default(),
             #[cfg(not(feature = "lab"))]
             look: Look::of(skin),
@@ -320,15 +339,13 @@ impl Desk {
         if !cfg!(test) {
             d.jobs.dj_access();
         }
-        if d.extra.discord && !cfg!(test) {
+        if d.extra.discord && !MOBILE && !cfg!(test) {
             d.presence = discord::spawn()
         }
-        for r in [
-            Route::home(),
-            Route::Profile,
-            Route::library(),
-            Route::item(LIKED),
-        ] {
+        // Home first; the library and Liked Songs follow because the
+        // hearts on the visible page read them. The profile loads lazily,
+        // the first time something actually shows it.
+        for r in [Route::home(), Route::library(), Route::item(LIKED)] {
             d.reload(r)
         }
         if restore_for_account(&d.prefs.last_account, &account)
@@ -350,7 +367,11 @@ impl Desk {
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
-        d.updater.check(false);
+        // On iOS the downloaded package is handed to the installer app, so
+        // the check runs there too; elsewhere it replaces the program itself.
+        if !MOBILE || cfg!(target_os = "ios") {
+            d.updater.check(false)
+        }
         d
     }
     pub fn history_items(&self) -> Vec<RecentItem> {
@@ -369,6 +390,9 @@ impl Desk {
         self.jobs.history();
     }
     pub fn remember_history(&mut self, item: RecentItem) {
+        if self.extra.no_history {
+            return;
+        }
         if item.uri.is_empty() || local_files::is_local_uri(&item.uri) {
             return;
         }
@@ -498,6 +522,8 @@ impl Desk {
         // same account, just like closing and reopening the app.
         self.save();
         self.connect.close();
+        #[cfg(target_os = "ios")]
+        Player::ignore_interruptions();
         self.player.stop();
         // It would go on with the old login and the old proxy, and nobody would save its result.
         if let Some(download) = self.download.take() {
@@ -557,7 +583,7 @@ impl Desk {
     }
     /// Closes the lyrics where they lie over the page.
     fn uncover(&mut self) {
-        if css::spotify() && self.v.pane == Pane::Lyrics {
+        if css::spotify() && self.v.pane == Pane::Lyrics || self.v.phone {
             self.v.pane = Pane::None
         }
     }
@@ -1090,7 +1116,7 @@ impl Desk {
             .or_else(|| {
                 device.map(|d| {
                     if d.is_self {
-                        tr("This computer").into()
+                        tr(THIS_DEVICE).into()
                     } else {
                         tf("Playing on {device}", &[("device", &d.name)])
                     }
@@ -1617,10 +1643,13 @@ impl Desk {
         self.touch_library();
         self.dj_tick(ctx);
         self.sleep_poll(Some(ctx));
-        ctx.quality = if self.extra.eco {
+        // Quality is the listener's choice, never automatic: full quality
+        // by default, Low only in Energy saver or when the manual
+        // "Reduce quality" switch is on.
+        ctx.quality = if self.extra.eco || self.extra.reduce_quality {
             Quality::Low
         } else {
-            Quality::Reduced
+            Quality::Full
         };
         ctx.theme.reduce_motion = self.extra.reduce;
         for _ in 0..10 {
@@ -1753,33 +1782,40 @@ impl Desk {
                             if !self.extra.playlist_covers.is_empty() {
                                 apply_playlist_covers(Arc::make_mut(&mut p), &self.extra.playlist_covers);
                             }
-                            let facets = if let Page::Home(h) = p.as_ref() {
-                                h.chips
-                                    .iter()
-                                    .filter(|c| !c.id.is_empty())
-                                    .map(|c| Route::Home(c.id.clone()))
-                                    .collect::<Vec<_>>()
-                            } else {
-                                Vec::new()
-                            };
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
+                            // Warm the opening tracks of a fresh list: the
+                            // first tap should start from the cache, not
+                            // from a cold network fetch.
+                            let warm: Vec<String> = match p.as_ref() {
+                                Page::List(l) => l
+                                    .tracks
+                                    .iter()
+                                    .filter(|t| t.playable && t.narration.is_none())
+                                    .take(6)
+                                    .map(|t| t.uri.clone())
+                                    .collect(),
+                                Page::Album(a) => a
+                                    .tracks
+                                    .iter()
+                                    .filter(|t| t.playable && t.narration.is_none())
+                                    .take(6)
+                                    .map(|t| t.uri.clone())
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
                             self.pages.insert(r, p);
+                            for uri in warm {
+                                self.player.prefetch(&uri);
+                            }
                             if any {
                                 self.v.found = Default::default()
                             }
                             if library {
                                 self.mark_played()
                             }
-                            for facet in facets {
-                                if facet != self.route
-                                    && !self.pages.contains_key(&facet)
-                                    && !self.loading.contains_key(&facet)
-                                    && !self.errors.contains_key(&facet)
-                                {
-                                    self.reload(facet);
-                                }
-                            }
+                            // Other home facets are not warmed up front:
+                            // each loads when its chip is first opened.
                         }
                         Err(e) => {
                             if self.v.edit_when_ready.as_deref() == Some(r.uri()) {
@@ -1841,6 +1877,23 @@ impl Desk {
                 Event::Changed(result) => self.finish_change(ctx, result),
                 Event::Picked(Some(path)) => self.add_folder(path),
                 Event::Picked(None) => (),
+                Event::PickedFiles(paths) => {
+                    if !paths.is_empty() {
+                        if self.v.scanning {
+                            self.v.rescan = true;
+                        }
+                        if self.prefs.local_folders.is_empty() {
+                            let dir = crate::native::import_folder();
+                            let _ = std::fs::create_dir_all(&dir);
+                            self.prefs.local_folders.push(dir.to_string_lossy().into_owned());
+                            self.save();
+                        }
+                        let dest = self.prefs.local_folders[0].clone();
+                        self.v.scanning = true;
+                        let dirs = self.prefs.local_folders.clone();
+                        self.jobs.import_files(paths, dest, dirs);
+                    }
+                }
                 Event::Scanned(ok) => {
                     self.v.scanning = false;
                     if std::mem::take(&mut self.v.rescan) {
@@ -2041,9 +2094,11 @@ impl Desk {
             self.media = media::Media::start(w, &self.player)
         }
         if let Some(m) = &mut self.media {
+            #[cfg(target_os = "ios")]
+            m.sync_cover(&self.audio, &self.jobs);
             self.v.media_error = m.sync(&self.audio).is_err()
         }
-        if self.v.fullscreen != w.fullscreen().is_some() {
+        if !MOBILE && self.v.fullscreen != w.fullscreen().is_some() {
             chrome::native_frame(w, !self.v.fullscreen);
             w.set_fullscreen(self.v.fullscreen.then_some(Fullscreen::Borderless(None)))
         }

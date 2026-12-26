@@ -49,7 +49,8 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
 }
 /// How tall [`cards`] are when they get `w`.
 pub fn cards_height(w: f32) -> f32 {
-    ((w - 16.) * 0.5 - 24.) * 0.6 + 102.
+    // The words below the picture take more lines where there is less room.
+    ((w - 16.) * 0.5 - 24.) * 0.6 + if w < 480. { 118. } else { 102. }
 }
 /// Both versions next to each other. Returns the one that was pressed.
 pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
@@ -68,7 +69,7 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
             Skin::Glass => tr("Blurred glass over the artwork."),
         };
         text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
-        let l = clamp(ui, what, 13., Weight::Regular, w - 28., 2);
+        let l = clamp(ui, what, 13., Weight::Regular, w - 28., if a.width() < 480. { 3 } else { 2 });
         ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
         if r.clicked() {
             picked = Some(skin)
@@ -78,13 +79,13 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
 }
 /// The first thing a new listener sees.
 pub fn choose(ctx: &mut Context) -> Option<Skin> {
-    let s = ctx.screen;
-    let w = (s.width() - 64.).min(820.);
+    let s = ctx.safe;
+    let w = (s.width() - if s.width() < 600. { 32. } else { 64. }).min(820.);
     let h = cards_height(w);
     let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
     region(ctx, "choose-skin", area, |ui| {
-        center(ui, sub(area, 0., 0., w, 44.), tr("How should Rustify look?"), 32., Weight::Bold, WHITE);
-        center(ui, sub(area, 0., 48., w, 24.), tr("You can switch at any time in Settings."), 15., Weight::Regular, MUTED);
+        center_whole(ui, sub(area, 0., 0., w, 44.), tr("How should Rustify look?"), 32., Weight::Bold, WHITE);
+        center_whole(ui, sub(area, 0., 48., w, 24.), tr("You can switch at any time in Settings."), 15., Weight::Regular, MUTED);
         cards(ui, sub(area, 0., 104., w, h), None)
     })
 }
