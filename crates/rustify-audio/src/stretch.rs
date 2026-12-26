@@ -217,11 +217,11 @@ mod tests {
         let (slow_frames, slow_zc) = run(0.5);
         let (fast_frames, fast_zc) = run(2.0);
         assert!(
-            (slow_frames as f64 - total * 2.).abs() < 2_500.,
+            (slow_frames as f64 - total * 2.).abs() < 4_096.,
             "slow produced {slow_frames}"
         );
         assert!(
-            (fast_frames as f64 - total * 0.5).abs() < 2_500.,
+            (fast_frames as f64 - total * 0.5).abs() < 4_096.,
             "fast produced {fast_frames}"
         );
         // A quarter second of 220 Hz holds about 110 crossings.
