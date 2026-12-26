@@ -811,6 +811,10 @@ pub struct View {
     /// Recent-searches panel as last drawn, for tap-outside dismissal.
     pub recent_panel: Rect,
     pub recent_shown: bool,
+    /// When the keyboard was last dismissed by hand (Done, tap outside,
+    /// or the keyboard button); the search field does not grab focus
+    /// back right after.
+    pub kb_hide_at: f64,
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,

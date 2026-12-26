@@ -319,7 +319,10 @@ impl Desk {
             ui.ctx.set_focus(Some(r.id))
         }
         self.v.library_typing = r.focused;
-        self.v.editing |= r.focused
+        self.v.editing |= r.focused;
+        if hide_keyboard_key(ui, "library-hide-kb", r.rect, r.focused, !self.v.library_query.is_empty()) {
+            ui.ctx.set_focus(None);
+        }
     }
     /// Opens or closes the search of the library alone. It leaves the page next to it as it is.
     pub fn search_library(&mut self, ctx: &mut Context, on: bool) {
@@ -963,12 +966,20 @@ impl Desk {
         }
         if a.width() >= 480. {
             let w = (a.width() - 366.).clamp(120., 320.);
-            self.v.editing |= ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+            let r = ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)));
+            self.v.editing |= r.focused;
+            if hide_keyboard_key(ui, "local-hide-kb", r.rect, r.focused, !self.v.local_filter.is_empty()) {
+                ui.ctx.set_focus(None);
+            }
         } else {
             ui.space(8.);
             let b = row(ui, 36.);
             let w = b.width().min(320.);
-            self.v.editing |= ui.in_rect("local-filter", sub(b, 0., 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
+            let r = ui.in_rect("local-filter", sub(b, 0., 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)));
+            self.v.editing |= r.focused;
+            if hide_keyboard_key(ui, "local-hide-kb", r.rect, r.focused, !self.v.local_filter.is_empty()) {
+                ui.ctx.set_focus(None);
+            }
         }
         ui.space(12.);
         let q = self.v.local_filter.trim().to_lowercase();

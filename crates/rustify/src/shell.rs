@@ -732,7 +732,9 @@ impl Desk {
         let r = ui.add(TextEdit::new(&mut self.v.query).search().hint(hint).width(w));
         ui.ctx.access_label(r.id, tr("Search"));
         self.v.search_rect = r.rect;
-        if std::mem::take(&mut self.v.focus_search) {
+        // Autofocusing right after a hand-dismissed keyboard (Done, tap
+        // outside, the keyboard button) would pop it straight back up.
+        if std::mem::take(&mut self.v.focus_search) && ui.ctx.time - self.v.kb_hide_at > 2. {
             ui.ctx.set_focus(Some(r.id));
             ui.ctx.request_repaint()
         }
@@ -748,7 +750,12 @@ impl Desk {
                 });
             if outside {
                 ui.ctx.set_focus(None);
+                self.v.kb_hide_at = ui.ctx.time;
             }
+        }
+        if hide_keyboard_key(ui, "search-hide-kb", r.rect, r.focused, !self.v.query.is_empty()) {
+            ui.ctx.set_focus(None);
+            self.v.kb_hide_at = ui.ctx.time;
         }
         let had = std::mem::replace(&mut self.v.searching, r.focused);
         self.v.editing |= r.focused;
@@ -783,7 +790,8 @@ impl Desk {
         }
         if submit {
             self.extra.remember(&q);
-            ui.ctx.set_focus(None)
+            ui.ctx.set_focus(None);
+            self.v.kb_hide_at = ui.ctx.time
         }
     }
     /// What was opened from the search before, below its field while that is empty.

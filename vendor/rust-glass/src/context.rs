@@ -932,6 +932,11 @@ impl Context {
     /// Gives keyboard focus to `id`, or takes it away with `None`.
     pub fn set_focus(&mut self, id: Option<Id>) {
         self.focus = id;
+        if id.is_none() {
+            // Dropping focus drops the IME caret area in the same frame,
+            // so the host puts the on-screen keyboard away at once.
+            self.ime_area = None;
+        }
         self.focus_seen = true;
     }
     /// Keyboard focus is independent of the theme's ring visibility.

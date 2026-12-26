@@ -1096,6 +1096,18 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     r.clicked()
 }
 
+/// The little keyboard button at a field's trailing edge, shown while the
+/// field is focused: one tap puts the on-screen keyboard away (touch has
+/// no Escape). `clear` shifts it left of the search clear button.
+/// Returns true when tapped.
+pub fn hide_keyboard_key(ui: &mut Ui, key: impl Hash, a: Rect, focused: bool, clear: bool) -> bool {
+    if !focused {
+        return false;
+    }
+    let shift = if clear { 36. } else { 0. };
+    icon(ui, key, sub(a, a.width() - 40. - shift, 3., 34., a.height() - 6.), Icon::Keyboard, tr("Hide keyboard"), false)
+}
+
 /// A tooltip to the right of `a`. Above it would cover the neighbor in the rail.
 pub fn beside(ui: &mut Ui, id: Id, a: Rect, label: &str) {
     let half = (ui.ctx.measure(label, 12., Weight::Medium).x + 22.) * 0.5;

@@ -1134,6 +1134,9 @@ impl Desk {
         });
         ui.ctx.theme.accent = accent;
         self.dj.editing = self.dj.open && r.focused;
+        if hide_keyboard_key(ui, "dj-hide-kb", r.rect, r.focused, false) {
+            ui.ctx.set_focus(None);
+        }
         let ready = !busy && !self.dj.draft.trim().is_empty();
         let t = ui
             .ctx

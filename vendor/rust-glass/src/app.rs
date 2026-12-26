@@ -758,8 +758,14 @@ impl<A: App> Host<A> {
             if live.ime.is_some() != typing || typing && tapped {
                 keys.show(typing, live.ime.is_none());
             }
-            live.ime = self.ctx.ime_area;
+            // Belt and braces: the keyboard is physically up although the
+            // app says nobody is typing — put it away whatever the focus
+            // bookkeeping thinks happened.
+            if !typing && crate::ios::keyboard_height() > 0. {
+                keys.show(false, false);
+            }
         }
+        #[cfg(not(target_os = "ios"))]
         if live.ime != self.ctx.ime_area {
             match self.ctx.ime_area {
                 Some(r) => {
@@ -773,6 +779,10 @@ impl<A: App> Host<A> {
                 }
                 None => live.window.set_ime_allowed(false),
             }
+            live.ime = self.ctx.ime_area;
+        }
+        #[cfg(target_os = "ios")]
+        {
             live.ime = self.ctx.ime_area;
         }
         let ui_done = Instant::now();

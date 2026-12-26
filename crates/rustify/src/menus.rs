@@ -1421,6 +1421,9 @@ impl Desk {
                     ui.ctx.set_focus(Some(r.id));
                     pick.focus = false;
                 }
+                if hide_keyboard_key(ui, "pick-hide-kb", r.rect, r.focused, !pick.query.is_empty()) {
+                    ui.ctx.set_focus(None);
+                }
                 if let Some(folder) = pick.folder.clone() {
                     let b = row(ui, 34.);
                     let (r, h) = hit(ui, "pick-back", b, tr("Back"));
