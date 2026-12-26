@@ -39,6 +39,11 @@ jobs:
             libzstd-dev zlib1g-dev
       - name: Test
         run: cargo test --locked --workspace
+      - name: Surface errors (temporary)
+        if: failure()
+        shell: bash
+        run: |
+          cargo test --locked --workspace --no-run 2>&1 | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "^error" | head -25 | while IFS= read -r line; do echo "::error::${line}"; done || true
       - name: Build release
         run: cargo build --locked --release --workspace
       - name: Check Apple Silicon target

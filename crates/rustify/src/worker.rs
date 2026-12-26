@@ -841,9 +841,9 @@ fn extract_zip(src: &std::path::Path, dest: &std::path::Path) {
         let Some(target) = zip_target(dest, base, uncomp) else { continue };
         let Ok(mut out) = std::fs::File::create(&target) else { continue };
         let written = match method {
-            0 => std::io::copy(&mut file.take(comp.min(budget)), &mut out),
+            0 => std::io::copy(&mut (&mut file).take(comp.min(budget)), &mut out),
             8 => {
-                let mut dec = flate2::read::DeflateDecoder::new(file.take(comp));
+                let mut dec = flate2::read::DeflateDecoder::new((&mut file).take(comp));
                 std::io::copy(&mut dec.take(budget), &mut out)
             }
             _ => continue,
