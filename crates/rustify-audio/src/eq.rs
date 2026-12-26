@@ -582,7 +582,7 @@ impl EqRuntime {
             EqEffect::Transparency => {
                 self.fx_coeffs[0] = Biquad::highpass(self.fs, 30., 0.7);
                 self.fx_coeffs[1] = Biquad::peaking(self.fs, 3000., b);
-                self.fx_coeffs[2] = Biquad::peaking(self.fs, 12000.0.min(hi), a);
+                self.fx_coeffs[2] = Biquad::peaking(self.fs, hi.min(12000.), a);
             }
             EqEffect::Vinyl => {
                 self.fx_coeffs[0] = Biquad::lowpass(self.fs, b.min(hi), 0.7);
