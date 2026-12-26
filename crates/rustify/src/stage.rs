@@ -50,7 +50,7 @@ pub struct Stage {
     /// surface id, and the surfaces rebuilt every frame.
     snow: Vec<Flake>,
     piles: Vec<f32>,
-    surfaces: Vec<(usize, Rect)>,
+    pub(crate) surfaces: Vec<(usize, Rect)>,
     snow_at: f64,
     spawn_acc: f32,
     seed: u32,
@@ -1068,7 +1068,7 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
-            let hs = vec2((ui.ctx.time as f32 * 4.7).sin(), (ui.ctx.time as f32 * 4.1 + 2.).cos()) * bounce * 3.;
+            let hs = vec2((ui.ctx.time as f32 * 4.7).sin(), (ui.ctx.time as f32 * 4.1 + 2.).cos()) * self.bounce_amount(ui.ctx) * 4.;
             self.heart(ui, "stage-like", sub(a, w - 38. + hs.x, 36. + hs.y, 38., 38.), t, 1.);
             self.v.stage.surfaces.push((13, sub(a, w - 38. + hs.x, 36. + hs.y, 38., 38.)));
         } else {
