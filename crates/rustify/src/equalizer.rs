@@ -230,7 +230,7 @@ impl Extras {
     }
     /// A stored knob value, or its default while still untouched (0).
     fn fx_value(&self, effect: usize, k: usize) -> f32 {
-        let raw = self.extra.eq_fx.get(effect * 2 + k).copied().unwrap_or(0.);
+        let raw = self.eq_fx.get(effect * 2 + k).copied().unwrap_or(0.);
         if raw == 0. || !raw.is_finite() {
             EqEffect::from_index(effect).knobs()[k].3
         } else {
@@ -591,7 +591,7 @@ impl Desk {
             let hit = Rect::from_center_size(vec2(cx + 16., ky + 21.), vec2(72., 84.));
             let r = ui.interact(id, hit, Sense::Drag);
             ui.ctx.focusable(id);
-            let mut v = self.fx_value(idx, k);
+            let mut v = self.extra.fx_value(idx, k);
             if r.pressed {
                 let reset = r.double_clicked && self.v.eq.fx_last == Some((idx, k));
                 self.v.eq.fx_last = Some((idx, k));
@@ -629,7 +629,7 @@ impl Desk {
                 }
             }
             v = v.clamp(min, max);
-            if v != self.fx_value(idx, k) {
+            if v != self.extra.fx_value(idx, k) {
                 self.extra.eq_fx[idx * 2 + k] = v;
             }
             if r.hovered || r.held {
@@ -641,7 +641,7 @@ impl Desk {
             held |= r.held;
             // The knob: a disc, two end stops and a needle.
             let norm = ((v - min) / (max - min)).clamp(0., 1.);
-            let ang = (-135. + 270. * norm).to_radians();
+            let ang = (-135f32 + 270. * norm).to_radians();
             let c = vec2(cx + 16., ky + 21.);
             let mut p = ui.painter();
             p.fill(Rect::from_center_size(c, vec2(36., 36.)), Corner::Capsule, Color::white(0.10));
