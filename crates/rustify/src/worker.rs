@@ -883,7 +883,7 @@ fn zip_target(dest: &std::path::Path, base: &str, size: u64) -> Option<std::path
     if !target.exists() {
         return Some(target);
     }
-    if std::fs::metadata(&target).map(|m| m.len()) == Ok(size) {
+    if std::fs::metadata(&target).map(|m| m.len()).ok() == Some(size) {
         return None;
     }
     let (stem, ext) = match base.rsplit_once('.') {
