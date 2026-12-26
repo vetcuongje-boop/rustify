@@ -587,7 +587,15 @@ impl Desk {
     /// Shuffle, previous, play, next, repeat around `mid`. `k` scales the buttons.
     pub fn transport(&mut self, ui: &mut Ui, mid: Vec2, k: f32) {
         let a = self.audio.clone();
-        if play_in(ui, "play", Rect::from_center_size(mid, Vec2::splat(44. * k)), a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
+        // Transport buttons dance around their spots with the beat:
+        // a small circular swirl per button, and a spot for snow to
+        // settle on, whether this is the big player or the mini bar.
+        let beat = self.bounce_amount(ui.ctx);
+        let t_now = ui.ctx.time as f32;
+        let swirl = |i: f32| vec2((t_now * 5.3 + i * 2.1).sin(), (t_now * 4.6 + i * 1.7).cos()) * beat * 3.2;
+        let play_rect = Rect::from_center_size(mid + swirl(0.), Vec2::splat(44. * k));
+        self.v.stage.surfaces.push((30, play_rect));
+        if play_in(ui, "play", play_rect, a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
             self.toggle()
         }
         // The DJ decides the order of its set, and its speech can be skipped.
@@ -600,18 +608,23 @@ impl Desk {
             RepeatMode::Track => (Icon::RepeatOne, tr("Repeating this song")),
         };
         let flat = css::spotify();
-        for (dx, i, label, on, shown) in [
+        for (n, (dx, i, label, on, shown)) in [
             (-104f32, Icon::Shuffle, tr("Shuffle"), a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
-        ] {
+        ].into_iter().enumerate() {
             let drawn = match i {
                 Icon::Backward if flat => Icon::SkipBack,
                 Icon::Forward if flat => Icon::SkipForward,
                 i => i,
             };
-            if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
+            let rect = Rect::from_center_size(mid + vec2(dx * k, 0.) + swirl(n as f32 + 1.), Vec2::splat(38. * k));
+            if shown {
+                let sid = match dx as i32 { -104 => 31, -54 => 32, 54 => 33, _ => 34 };
+                self.v.stage.surfaces.push((sid, rect));
+            }
+            if shown && icon(ui, dx as i32, rect, drawn, label, on) {
                 match i {
                     Icon::Shuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),

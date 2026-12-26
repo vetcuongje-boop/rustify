@@ -289,6 +289,8 @@ impl Desk {
         );
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
+        // Snow surfaces are rebuilt by every layout each frame.
+        self.v.stage.surfaces.clear();
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
@@ -319,6 +321,11 @@ impl Desk {
         } else {
             self.backdrop(ctx, g);
             self.layout(ctx)
+        }
+        {
+            let id = Id::new("atmosphere");
+            let (layer, all) = (ctx.layer(id, Order::Window), ctx.screen);
+            self.atmosphere(&mut Ui::new(ctx, layer, id, all));
         }
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]

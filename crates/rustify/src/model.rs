@@ -528,6 +528,9 @@ pub struct Extras {
     /// The bounce default has been handed out once (migration).
     #[serde(default)]
     pub bounce_init: bool,
+    /// Bottom wave colour: 0 rainbow, 1 the cover's palette, 2 accent.
+    #[serde(default)]
+    pub wave_color: u8,
     /// Playback speed in percent (100 is normal). 0 in old files also
     /// means normal, so no migration is needed.
     #[serde(default)]
