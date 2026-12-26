@@ -97,7 +97,8 @@ impl TimeStretch {
             if self.input_end() < self.ana + WIN + SEARCH {
                 break;
             }
-            let start = if self.have_prev { self.search() } else { self.ana };
+            let expected = self.ana;
+            let start = if self.have_prev { self.search() } else { expected };
             if self.synth + WIN > self.out_base + self.norm.len() {
                 let missing = self.synth + WIN - (self.out_base + self.norm.len());
                 self.out.resize(self.out.len() + missing * self.channels, 0.);
@@ -115,7 +116,10 @@ impl TimeStretch {
             self.prev_ana = start;
             self.have_prev = true;
             self.synth += HOP;
-            self.ana = start + (HOP as f64 * self.rate).round() as usize;
+            // The analysis grid advances by the requested ratio fixedly;
+            // the searched offset applies to this segment only, so the
+            // search cannot drift the tempo on periodic material.
+            self.ana = expected + (HOP as f64 * self.rate).round() as usize;
             if self.ana > self.base + SEARCH + WIN {
                 let drop = self.ana - SEARCH - self.base;
                 self.buf.drain(..drop * self.channels);
