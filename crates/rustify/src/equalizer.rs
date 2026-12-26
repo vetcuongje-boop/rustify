@@ -371,7 +371,7 @@ impl Desk {
         }
         let line = |y: f32, h: f32| sub(card, 16., y, w, h);
         let before = self.extra.profile();
-        let fx_before = self.extra.eq_fx;
+        let fx_before = self.extra.eq_fx.clone();
         let mut persist = false;
         let mut held = false;
         surface(ui, card, 23., 0.);
