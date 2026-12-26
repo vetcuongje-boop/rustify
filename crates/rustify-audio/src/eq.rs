@@ -533,6 +533,7 @@ impl EqRuntime {
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
+            let mut fx_changed = false;
             if let Ok(guard) = self.shared.settings.try_lock() {
                 let (cfg, db) = *guard;
                 self.enabled = cfg.enabled;
@@ -551,11 +552,13 @@ impl EqRuntime {
                 if a != self.fx_a || b != self.fx_b {
                     self.fx_a = a;
                     self.fx_b = b;
-                    if self.active_effect == self.wanted_effect {
-                        self.update_fx_coeffs();
-                    }
+                    fx_changed = true;
                 }
                 self.version = ver;
+            }
+            // The settings lock is released by now, so coeffs can refresh.
+            if fx_changed && self.active_effect == self.wanted_effect {
+                self.update_fx_coeffs();
             }
         }
     }
@@ -894,6 +897,7 @@ mod tests {
                     gains: [gain; 12],
                     preamp: Some(6.),
                     effect: EqEffect::None,
+                    fx: [0.; 2],
                 });
             }
             if n == 30000 {
