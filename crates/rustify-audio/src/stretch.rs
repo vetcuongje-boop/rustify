@@ -190,6 +190,7 @@ mod tests {
     /// quarter-second window in the middle of the output).
     fn run(rate: f64) -> (usize, usize) {
         let mut st = TimeStretch::new(2);
+        st.reset(2, rate);
         let (signal, tail) = (48_000usize, 16_384usize);
         let mut frame = [0f32; 2];
         let mut out_frames = 0usize;
