@@ -5,6 +5,44 @@ use menus::Menu;
 use std::sync::atomic::Ordering;
 /// Height of the title and controls next to the big cover.
 const DECK: f32 = 256.;
+/// One falling snowflake over the big player.
+struct Flake {
+    x: f32,
+    y: f32,
+    r: f32,
+    speed: f32,
+    sway: f32,
+    phase: f32,
+    alpha: f32,
+}
+
+/// Hue/saturation/value to RGB, for the rainbow wave.
+fn hsv(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
+    let h = h % 360.;
+    let c = v * s;
+    let x = c * (1. - ((h / 60.) % 2. - 1.).abs());
+    let m = v - c;
+    let (r, g, b) = if h < 60. {
+        (c, x, 0.)
+    } else if h < 120. {
+        (x, c, 0.)
+    } else if h < 180. {
+        (0., c, x)
+    } else if h < 240. {
+        (0., x, c)
+    } else if h < 300. {
+        (x, 0., c)
+    } else {
+        (c, 0., x)
+    };
+    (r + m, g + m, b + m)
+}
+
+fn rand01(seed: &mut u32) -> f32 {
+    *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (*seed >> 8) as f32 / 16_777_216.
+}
+
 #[derive(Default)]
 pub struct Stage {
     /// 1 shows the lyrics next to the cover.
@@ -24,6 +62,14 @@ pub struct Stage {
     /// Last envelope update and last detected beat, in context time.
     bounce_at: f64,
     bounce_beat_at: f64,
+    /// Falling snow (bounce modes only): the flakes, settled piles by
+    /// surface id, and the surfaces rebuilt every frame.
+    snow: Vec<Flake>,
+    piles: Vec<f32>,
+    surfaces: Vec<(usize, Rect)>,
+    snow_at: f64,
+    spawn_acc: f32,
+    seed: u32,
 }
 /// Name of a cover-bounce mode (see `Extras::bounce`), for the tool button
 /// tooltip and the toast shown when cycling.
@@ -540,6 +586,7 @@ impl Desk {
         region(ctx, "stage", area.translate(vec2(0., 12. * (1. - t))), |ui| {
             ui.opacity = t;
             let a = ui.available();
+            self.v.stage.surfaces.clear();
             if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
                 self.v.expanded = false;
                 self.v.fullscreen = false
@@ -576,6 +623,7 @@ impl Desk {
                 // Most titles take one of the two lines, so the middle of the deck lies lower.
                 self.deck(ui, sub(b, x + z + gap, (h - DECK) * 0.5 - 16., deck, DECK))
             }
+            self.snow_layer(ui, b);
         });
     }
     /// The Canvas of the current track when it has one and it is wanted, otherwise its cover.
@@ -683,6 +731,7 @@ impl Desk {
             a.center() + follow,
             vec2(a.width() * (1. + bounce * 0.07), a.height() * (1. + bounce * 0.035)),
         );
+        self.v.stage.surfaces.push((0, art));
         if bounce > 0.01 {
             // Cinematic lift: a shadow that spreads and sinks as the
             // cover jumps, deepening the fall, plus a swept highlight.
@@ -705,6 +754,7 @@ impl Desk {
                 vec2(0., 1.),
             );
         }
+        self.wave(ui, art, bounce);
         if drag.held && st.active && st.dx.abs() > 26. && st.dx.abs() >= st.dy.abs() {
             let target = scrub_target(self.audio.position_ms, self.audio.duration_ms, st.dx);
             let label = format_ms(target);
@@ -746,6 +796,121 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
     }
+    /// A rainbow equalizer dancing along the cover's foot, riding the
+    /// same envelope as the bounce.
+    fn wave(&mut self, ui: &mut Ui, art: Rect, bounce: f32) {
+        if bounce <= 0.01 || ui.ctx.theme.reduce_motion {
+            return;
+        }
+        let t = ui.ctx.time as f32;
+        let base = art.bottom() - art.height() * 0.02;
+        let bw = 5.;
+        let gap = 3.;
+        let n = ((art.width() - 12.) / (bw + gap)).floor().max(8.) as usize;
+        let total = n as f32 * bw + (n as f32 - 1.) * gap;
+        let x0 = art.center().x - total * 0.5;
+        let mut p = ui.painter();
+        for i in 0..n {
+            let f = i as f32 / n.max(1) as f32;
+            let env = 0.5 + 0.5 * (t * 2.3 + f * 9. + (f * 21.).sin() * 1.7).sin().abs();
+            let belly = 0.55 + 0.45 * (f * std::f32::consts::PI).sin();
+            let h = 3. + bounce * (0.25 + 0.75 * env) * art.height() * 0.16 * belly;
+            let (r, g, b) = hsv((f * 300. + t * 36.) % 360., 0.85, 1.);
+            let x = x0 + i as f32 * (bw + gap);
+            p.fill(Rect { min: vec2(x, base - h), max: vec2(x + bw, base) }, Corner::Capsule, Color::rgba(r, g, b, 0.85));
+        }
+    }
+
+    /// Snow over the big player, tied to the bounce mode: about fifteen
+    /// flakes a second spawn at the top, drift down, and settle as
+    /// little piles on the cover and the buttons they land on.
+    fn snow_layer(&mut self, ui: &mut Ui, a: Rect) {
+        let st = &mut self.v.stage;
+        if self.extra.bounce == 0 || ui.ctx.theme.reduce_motion {
+            st.snow.clear();
+            for p in &mut st.piles {
+                *p = 0.;
+            }
+            st.snow_at = ui.ctx.time;
+            return;
+        }
+        let now = ui.ctx.time;
+        let dt = (now - st.snow_at).clamp(0., 0.1) as f32;
+        st.snow_at = now;
+        ui.ctx.request_repaint();
+        if st.seed == 0 {
+            st.seed = ((now * 1_000_000.) as u32) | 1;
+        }
+        st.spawn_acc += dt * 15.;
+        while st.spawn_acc >= 1. {
+            st.spawn_acc -= 1.;
+            let x = a.left() + rand01(&mut st.seed) * a.width();
+            let r = 1.2 + rand01(&mut st.seed) * 2.6;
+            st.snow.push(Flake {
+                x,
+                y: a.top() - r - 2.,
+                r,
+                speed: 42. + rand01(&mut st.seed) * 55.,
+                sway: 6. + rand01(&mut st.seed) * 14.,
+                phase: rand01(&mut st.seed) * 6.2832,
+                alpha: 0.55 + rand01(&mut st.seed) * 0.45,
+            });
+        }
+        for p in &mut st.piles {
+            *p = (*p - dt * 0.35).max(0.);
+        }
+        let t = now as f32;
+        let mut p = ui.painter();
+        let mut i = 0;
+        while i < st.snow.len() {
+            let (x, y, r, speed, alpha) = {
+                let f = &mut st.snow[i];
+                f.y += f.speed * dt;
+                (f.x + (t * 0.9 + f.phase).sin() * f.sway, f.y, f.r, f.speed, f.alpha)
+            };
+            let prev_bottom = y + r - speed * dt;
+            let mut hit: Option<usize> = None;
+            let mut top = f32::INFINITY;
+            for (id, srect) in &st.surfaces {
+                if x >= srect.left() && x <= srect.right()
+                    && prev_bottom <= srect.top()
+                    && y + r >= srect.top()
+                    && srect.top() < top
+                {
+                    top = srect.top();
+                    hit = Some(*id);
+                }
+            }
+            if let Some(id) = hit {
+                if id >= st.piles.len() {
+                    st.piles.resize(id + 1, 0.);
+                }
+                st.piles[id] += r * 0.55;
+                st.snow.swap_remove(i);
+                continue;
+            }
+            if y - r > a.bottom() + 4. {
+                st.snow.swap_remove(i);
+                continue;
+            }
+            p.fill(Rect::from_center_size(vec2(x, y), vec2(r * 2., r * 2.)), Corner::Capsule, Color::white(alpha));
+            i += 1;
+        }
+        for (id, srect) in &st.surfaces {
+            let pile = st.piles.get(*id).copied().unwrap_or(0.);
+            if pile <= 0.01 {
+                continue;
+            }
+            let h = (1.5 + pile * 0.35).min(11.);
+            let cap = Rect { min: vec2(srect.left(), srect.top() - h), max: vec2(srect.right(), srect.top() + 1.5) };
+            p.fill(cap, Corner::Capsule, Color::white(0.92));
+            let bump = (srect.width() * 0.22).max(5.);
+            for bx in [srect.left() + srect.width() * 0.28, srect.left() + srect.width() * 0.72] {
+                p.fill(Rect::from_center_size(vec2(bx, srect.top() - h * 0.7), vec2(bump, bump)), Corner::Capsule, Color::white(0.92));
+            }
+        }
+    }
+
     /// Title, artists, seek line, transport and tools, `DECK` high.
     fn deck(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
@@ -782,7 +947,8 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
-            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
+            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.);
+            self.v.stage.surfaces.push((13, sub(a, w - 38., 36., 38., 38.)));
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }
@@ -793,8 +959,29 @@ impl Desk {
         }
         // The transport and tool row hop a few points with the music.
         let hop = self.bounce_amount(ui.ctx) * 2.5;
+        // Tops the snow settles on (pile ids are slots in `Stage::piles`).
+        {
+            let k = if w < 300. { 0.9 } else { 1.1 };
+            let mid = vec2(a.center().x, a.top() + 176. - hop * 1.2);
+            self.v.stage.surfaces.extend([
+                (1usize, Rect::from_center_size(mid, Vec2::splat(44. * k))),
+                (2, Rect::from_center_size(mid + vec2(-54. * k, 0.), Vec2::splat(38. * k))),
+                (3, Rect::from_center_size(mid + vec2(54. * k, 0.), Vec2::splat(38. * k))),
+                (4, Rect::from_center_size(mid + vec2(-104. * k, 0.), Vec2::splat(38. * k))),
+                (5, Rect::from_center_size(mid + vec2(104. * k, 0.), Vec2::splat(38. * k))),
+            ]);
+        }
         self.transport(ui, vec2(a.center().x, a.top() + 176. - hop * 1.2), if w < 300. { 0.9 } else { 1.1 });
         let y = 220.;
+        self.v.stage.surfaces.extend([
+            (6usize, sub(a, w - 292., y + 3. - hop, 62., 30.)),
+            (7, sub(a, w - 226., y + 3. - hop, 42., 30.)),
+            (8, sub(a, w - 180., y - hop, 36., 36.)),
+            (9, sub(a, w - 144., y - hop, 36., 36.)),
+            (10, sub(a, w - 108., y - hop, 36., 36.)),
+            (11, sub(a, w - 72., y - hop, 36., 36.)),
+            (12, sub(a, w - 36., y - hop, 36., 36.)),
+        ]);
         self.volume(ui, sub(a, -6., y + 1., (w - 292.).clamp(48., 170.), 34.));
         let words = self.v.stage.mode == 1;
         let speed_pct = self.extra.speed_percent();
