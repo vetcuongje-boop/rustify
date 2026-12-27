@@ -288,6 +288,55 @@ impl Desk {
             self.look.light,
         );
     }
+    /// Opening splash: the app logo fading in and away over about
+    /// two seconds, skipped the moment anything is touched, so a
+    /// fast launch never waits on it.
+    fn splash(&mut self, ctx: &mut Context) {
+        if self.v.splash_done || ctx.theme.reduce_motion {
+            self.v.splash_done = true;
+            return;
+        }
+        if self.v.splash_at == 0. {
+            self.v.splash_at = ctx.time;
+        }
+        if ctx.input.down {
+            self.v.splash_done = true;
+            return;
+        }
+        let e = ctx.time - self.v.splash_at;
+        let alpha = if e < 0.35 {
+            (e / 0.35).clamp(0., 1.)
+        } else if e < 1.25 {
+            1.
+        } else if e < 1.8 {
+            1. - (e - 1.25) / 0.55
+        } else {
+            self.v.splash_done = true;
+            return;
+        };
+        ctx.request_repaint();
+        if !self.v.splash_tried {
+            self.v.splash_tried = true;
+            if let Ok(img) = image::load_from_memory(include_bytes!("../../../assets/rustify_logo.png")) {
+                let rgba = img.to_rgba8();
+                let (w, h) = (rgba.width(), rgba.height());
+                self.v.splash_img = Some(ctx.add_image(w, h, rgba.into_raw()));
+            }
+        }
+        let id = Id::new("splash");
+        let (layer, all) = (ctx.layer(id, Order::Modal), ctx.screen);
+        let mut ui = Ui::new(ctx, layer, id, all);
+        let mut p = ui.painter();
+        let grow = 0.92 + 0.08 * (e / 0.35).clamp(0., 1.);
+        p.fill(all, 0., Color::hex(0x0b0b10).alpha(alpha));
+        if let Some(img) = self.v.splash_img {
+            let side = all.height().min(all.width() * 0.7).min(300.) * grow;
+            let r = Rect::from_center_size(all.center(), vec2(side, side));
+            p.shadow(r, 28., 42., accent_color().fade(0.35 * alpha));
+            p.image(r, 24., img, Rect { min: vec2(0., 0.), max: vec2(1., 1.) }, Color::white(alpha));
+        }
+    }
+
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         // Snow surfaces are rebuilt by every layout each frame.
         self.v.stage.surfaces.clear();
@@ -313,13 +362,16 @@ impl Desk {
             } else {
                 self.backdrop(ctx, g)
             }
+            self.wave_back(ctx);
             self.phone_layout(ctx)
         } else if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+            self.wave_back(ctx);
             self.spotify_layout(ctx)
         } else {
             self.backdrop(ctx, g);
+            self.wave_back(ctx);
             self.layout(ctx)
         }
         {
@@ -328,6 +380,7 @@ impl Desk {
             self.atmosphere(&mut Ui::new(ctx, layer, id, all));
         }
         self.overlays(ctx, show_news);
+        self.splash(ctx);
         #[cfg(feature = "lab")]
         self.tuner(ctx);
     }

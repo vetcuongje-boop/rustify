@@ -60,6 +60,9 @@ pub struct Stage {
     seed: u32,
     /// Snow bank along the bottom edge, one height per column.
     bank: Vec<f32>,
+    /// When the current snow generation began; it resets every
+    /// five minutes so the pileup starts fresh.
+    snow_started_at: f64,
     /// Real spectrum driving the background wave bars.
     wave_spec: Option<rustify_player::Spectrum>,
     wave_levels: Vec<f32>,
@@ -807,6 +810,199 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
     }
+    /// The music wave as a secondary background: painted into the
+    /// background layer under the whole interface, after the
+    /// backdrop, so panels float over it while it tints whatever
+    /// shows behind them. Bars are driven by the real spectrum
+    /// (bass lifts its end, treble the other, the beat pulse kicks
+    /// the bass side) and run long, from the bottom edge up toward
+    /// the top or in from a side edge. A halo pass under the bars
+    /// is blurred into a glow while the bars themselves stay
+    /// crisp; a flowing coloured strip runs along the wave's edge
+    /// and brightens with the beat. Orientation: bottom, left or
+    /// right (auto follows the aspect); vertical spans keep inside
+    /// the safe area, clear of notch and island.
+    pub(crate) fn wave_back(&mut self, ctx: &mut Context) {
+        if self.extra.bounce == 0 || ctx.theme.reduce_motion || self.audio.now_playing.is_none() {
+            return;
+        }
+        self.bounce_amount(ctx);
+        let now = ctx.time;
+        let t = now as f32;
+        let bands = 64usize;
+        let dt = (now - self.v.stage.wave_at).clamp(0., 0.1) as f32;
+        self.v.stage.wave_at = now;
+        if self.v.stage.wave_levels.len() != bands {
+            self.v.stage.wave_levels = vec![0.; bands];
+        }
+        if self.v.stage.wave_spec.is_none() {
+            self.v.stage.wave_spec = Some(rustify_player::Spectrum::default());
+        }
+        let mut edges = Vec::with_capacity(bands + 1);
+        for i in 0..=bands {
+            edges.push(28f32 * (17_000f32 / 28f32).powf(i as f32 / bands as f32));
+        }
+        {
+            let spec = self.v.stage.wave_spec.as_mut().unwrap();
+            spec.read(self.player.equalizer(), &edges, &mut self.v.stage.wave_levels);
+        }
+        if !self.audio.is_playing() {
+            let d = (-dt * 2.5).exp();
+            for l in &mut self.v.stage.wave_levels {
+                *l *= d;
+            }
+        }
+        let pulse = self.v.stage.bounce_pulse;
+        let cover = self.cover_color(self.audio.now_playing.as_ref().map(|s| (&s.art, s.color)));
+        let a = ctx.screen;
+        let safe = ctx.safe;
+        let edge = match self.extra.wave_dir {
+            1 => 0,
+            2 => 1,
+            3 => 2,
+            _ => {
+                if a.width() >= a.height() { 1 } else { 0 }
+            }
+        };
+        let lvl_at = |f: f32| {
+            let pos = f * (bands - 1) as f32;
+            let lo = pos.floor() as usize;
+            let frac = pos - lo as f32;
+            let levels = &self.v.stage.wave_levels;
+            levels[lo] * (1. - frac) + levels[(lo + 1).min(bands - 1)] * frac
+        };
+        let colors = |f: f32, belly: f32| -> (Color, Color) {
+            match self.extra.wave_color {
+                1 => (
+                    cover.lerp(Color::white(1.), 0.15 + 0.3 * belly).alpha(0.95),
+                    cover.fade(0.22),
+                ),
+                2 => {
+                    let ac = accent_color();
+                    (ac.lerp(Color::white(1.), 0.1 + 0.25 * belly).alpha(0.95), ac.fade(0.22))
+                }
+                _ => {
+                    let c = Color::from_hsv(((f * 300. + t * 22.) % 360.) / 360., 0.82, 1.);
+                    (c.alpha(0.95), c.fade(0.22))
+                }
+            }
+        };
+        let glow = 0.72 + 0.28 * pulse;
+        let bw = 6.;
+        let gap = 4.;
+        let mut p = ctx.background();
+        if edge == 0 {
+            let max_h = (a.height() * 0.42).clamp(90., 260.);
+            let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.25), max: a.max };
+            p.gradient(band, 0., Color::black(0.), Color::black(0.14), vec2(0., 1.));
+            let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
+            let total = n as f32 * bw + (n as f32 - 1.) * gap;
+            let x0 = a.center().x - total * 0.5;
+            let mut bars: Vec<(f32, f32, Color, Color)> = Vec::with_capacity(n);
+            for i in 0..n {
+                let f = i as f32 / n.max(1) as f32;
+                let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
+                let lvl = lvl_at(f);
+                let mut h = max_h * lvl.powf(1.35);
+                h += pulse * max_h * 0.3 * (-f * 3.5).exp();
+                h *= belly;
+                let (tip, base) = colors(f, belly);
+                bars.push((x0 + i as f32 * (bw + gap), h.max(2.), tip, base));
+            }
+            for &(x, h, tip, base) in &bars {
+                p.gradient(
+                    Rect { min: vec2(x - 5., a.bottom() - h - 6.), max: vec2(x + bw + 5., a.bottom()) },
+                    Corner::Capsule,
+                    tip.alpha(0.16 * glow),
+                    base.alpha(0.03),
+                    vec2(0., 1.),
+                );
+            }
+            // Blur the halo pass into a glow; the crisp bars land on
+            // top of it afterwards, controls above the layer stay
+            // sharp.
+            p.blur(band, 0., 9.);
+            for &(x, h, tip, base) in &bars {
+                p.gradient(
+                    Rect { min: vec2(x, a.bottom() - h), max: vec2(x + bw, a.bottom()) },
+                    Corner::Capsule,
+                    tip,
+                    base,
+                    vec2(0., 1.),
+                );
+            }
+            let y0 = a.bottom() - 11.;
+            let mut x = safe.left();
+            while x < safe.right() {
+                let f = (x - safe.left()) / (safe.width()).max(1.);
+                let (tip, _) = colors(f, 1.);
+                let ph = (x * 0.012 - t * 1.4).sin() * 0.5 + 0.5;
+                p.fill(Rect { min: vec2(x, y0), max: vec2((x + 13.).min(safe.right()), a.bottom()) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
+                p.fill(Rect { min: vec2(x, a.bottom() - 3.), max: vec2((x + 13.).min(safe.right()), a.bottom()) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
+                x += 13.;
+            }
+        } else {
+            let left = edge == 1;
+            let ex = if left { safe.left() } else { safe.right() };
+            let max_len = (a.width() * 0.55).clamp(120., 420.);
+            let span = safe.height();
+            let n = (span / (bw + gap)).floor().max(8.) as usize;
+            let total = n as f32 * bw + (n as f32 - 1.) * gap;
+            let y0 = safe.bottom() - (span - total) * 0.5;
+            let mut bars: Vec<(f32, f32, Color, Color)> = Vec::with_capacity(n);
+            for i in 0..n {
+                let f = i as f32 / n.max(1) as f32;
+                let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
+                let lvl = lvl_at(f);
+                let mut len = max_len * lvl.powf(1.35);
+                len += pulse * max_len * 0.3 * (-f * 3.5).exp();
+                len *= belly;
+                let (tip, base) = colors(f, belly);
+                bars.push((y0 + total - (i as f32 + 1.) * (bw + gap) + gap, len.max(2.), tip, base));
+            }
+            let band = if left {
+                Rect { min: vec2(ex, safe.top()), max: vec2(ex + max_len + 24., safe.bottom()) }
+            } else {
+                Rect { min: vec2(ex - max_len - 24., safe.top()), max: vec2(ex, safe.bottom()) }
+            };
+            for &(y, len, tip, base) in &bars {
+                let (ga, gb) = if left { (ex, ex + len + 6.) } else { (ex - len - 6., ex) };
+                p.gradient(
+                    Rect { min: vec2(ga, y - 5.), max: vec2(gb, y + bw + 5.) },
+                    Corner::Capsule,
+                    base.alpha(0.03),
+                    tip.alpha(0.16 * glow),
+                    vec2(if left { 0. } else { 1. }, 0.),
+                );
+            }
+            p.blur(band, 0., 9.);
+            for &(y, len, tip, base) in &bars {
+                let (xa, xb) = if left { (ex, ex + len) } else { (ex - len, ex) };
+                p.gradient(
+                    Rect { min: vec2(xa, y), max: vec2(xb, y + bw) },
+                    Corner::Capsule,
+                    if left { tip } else { base },
+                    if left { base } else { tip },
+                    vec2(1., 0.),
+                );
+            }
+            let mut y = safe.top();
+            while y < safe.bottom() {
+                let f = 1. - (y - safe.top()) / span.max(1.);
+                let (tip, _) = colors(f, 1.);
+                let ph = (y * 0.012 - t * 1.4).sin() * 0.5 + 0.5;
+                if left {
+                    p.fill(Rect { min: vec2(ex, y), max: vec2(ex + 11., (y + 13.).min(safe.bottom())) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
+                    p.fill(Rect { min: vec2(ex, y), max: vec2(ex + 3., (y + 13.).min(safe.bottom())) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
+                } else {
+                    p.fill(Rect { min: vec2(ex - 11., y), max: vec2(ex, (y + 13.).min(safe.bottom())) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
+                    p.fill(Rect { min: vec2(ex - 3., y), max: vec2(ex, (y + 13.).min(safe.bottom())) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
+                }
+                y += 13.;
+            }
+        }
+    }
+
     /// The living layer over the whole interface, drawn last by the
     /// shell on every page: the music wave on a screen edge and the
     /// snowfall. The wave is driven by the real spectrum (bass lifts
@@ -821,7 +1017,7 @@ impl Desk {
     /// the bottom edge. Both ride the bounce mode.
     pub(crate) fn atmosphere(&mut self, ui: &mut Ui) {
         let a = ui.available();
-        if self.extra.bounce == 0 || ui.ctx.theme.reduce_motion {
+        if ui.ctx.theme.reduce_motion {
             let st = &mut self.v.stage;
             st.snow.clear();
             st.bank.clear();
@@ -835,173 +1031,10 @@ impl Desk {
             st.snow_at = ui.ctx.time;
             return;
         }
-        self.bounce_amount(ui.ctx);
         let now = ui.ctx.time;
         let t = now as f32;
-        let safe = ui.ctx.safe;
         ui.ctx.request_repaint();
         let mut p = ui.painter();
-        if self.audio.now_playing.is_some() {
-            // ---- the wave: real spectrum, halo glow, edge strip ----
-            let bands = 64usize;
-            let dt_w = (now - self.v.stage.wave_at).clamp(0., 0.1) as f32;
-            self.v.stage.wave_at = now;
-            if self.v.stage.wave_levels.len() != bands {
-                self.v.stage.wave_levels = vec![0.; bands];
-            }
-            if self.v.stage.wave_spec.is_none() {
-                self.v.stage.wave_spec = Some(rustify_player::Spectrum::default());
-            }
-            let mut edges = Vec::with_capacity(bands + 1);
-            for i in 0..=bands {
-                edges.push(28f32 * (17_000f32 / 28f32).powf(i as f32 / bands as f32));
-            }
-            {
-                let spec = self.v.stage.wave_spec.as_mut().unwrap();
-                spec.read(self.player.equalizer(), &edges, &mut self.v.stage.wave_levels);
-            }
-            if !self.audio.is_playing() {
-                let d = (-dt_w * 2.5).exp();
-                for l in &mut self.v.stage.wave_levels {
-                    *l *= d;
-                }
-            }
-            let pulse = self.v.stage.bounce_pulse;
-            let cover = self.cover_color(self.audio.now_playing.as_ref().map(|s| (&s.art, s.color)));
-            let edge = match self.extra.wave_dir {
-                1 => 0,
-                2 => 1,
-                3 => 2,
-                _ => {
-                    if a.width() >= a.height() { 1 } else { 0 }
-                }
-            };
-            let lvl_at = |f: f32| {
-                let pos = f * (bands - 1) as f32;
-                let lo = pos.floor() as usize;
-                let frac = pos - lo as f32;
-                let levels = &self.v.stage.wave_levels;
-                levels[lo] * (1. - frac) + levels[(lo + 1).min(bands - 1)] * frac
-            };
-            let colors = |f: f32, belly: f32| -> (Color, Color) {
-                match self.extra.wave_color {
-                    1 => (
-                        cover.lerp(Color::white(1.), 0.15 + 0.3 * belly).alpha(0.95),
-                        cover.fade(0.22),
-                    ),
-                    2 => {
-                        let ac = accent_color();
-                        (ac.lerp(Color::white(1.), 0.1 + 0.25 * belly).alpha(0.95), ac.fade(0.22))
-                    }
-                    _ => {
-                        let c = Color::from_hsv(((f * 300. + t * 22.) % 360.) / 360., 0.82, 1.);
-                        (c.alpha(0.95), c.fade(0.22))
-                    }
-                }
-            };
-            let glow = 0.72 + 0.28 * pulse;
-            let bw = 6.;
-            let gap = 4.;
-            if edge == 0 {
-                let max_h = (a.height() * 0.42).clamp(90., 260.);
-                let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.25), max: a.max };
-                p.gradient(band, 0., Color::black(0.), Color::black(0.14), vec2(0., 1.));
-                let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
-                let total = n as f32 * bw + (n as f32 - 1.) * gap;
-                let x0 = a.center().x - total * 0.5;
-                for i in 0..n {
-                    let f = i as f32 / n.max(1) as f32;
-                    let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
-                    let lvl = lvl_at(f);
-                    let mut h = max_h * lvl.powf(1.35);
-                    h += pulse * max_h * 0.3 * (-f * 3.5).exp();
-                    h *= belly;
-                    let (tip, base) = colors(f, belly);
-                    let x = x0 + i as f32 * (bw + gap);
-                    let top = a.bottom() - h.max(2.);
-                    p.gradient(
-                        Rect { min: vec2(x - 5., top - 6.), max: vec2(x + bw + 5., a.bottom()) },
-                        Corner::Capsule,
-                        tip.alpha(0.16 * glow),
-                        base.alpha(0.03),
-                        vec2(0., 1.),
-                    );
-                    p.gradient(
-                        Rect { min: vec2(x, top), max: vec2(x + bw, a.bottom()) },
-                        Corner::Capsule,
-                        tip,
-                        base,
-                        vec2(0., 1.),
-                    );
-                }
-                let y0 = a.bottom() - 11.;
-                let mut x = safe.left();
-                while x < safe.right() {
-                    let f = (x - safe.left()) / (safe.width()).max(1.);
-                    let (tip, _) = colors(f, 1.);
-                    let ph = (x * 0.012 - t * 1.4).sin() * 0.5 + 0.5;
-                    p.fill(Rect { min: vec2(x, y0), max: vec2((x + 13.).min(safe.right()), a.bottom()) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
-                    p.fill(Rect { min: vec2(x, a.bottom() - 3.), max: vec2((x + 13.).min(safe.right()), a.bottom()) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
-                    x += 13.;
-                }
-            } else {
-                let left = edge == 1;
-                let ex = if left { safe.left() } else { safe.right() };
-                let max_len = (a.width() * 0.55).clamp(120., 420.);
-                let span = safe.height();
-                let n = (span / (bw + gap)).floor().max(8.) as usize;
-                let total = n as f32 * bw + (n as f32 - 1.) * gap;
-                let y0 = safe.bottom() - (span - total) * 0.5;
-                for i in 0..n {
-                    let f = i as f32 / n.max(1) as f32;
-                    let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
-                    let lvl = lvl_at(f);
-                    let mut len = max_len * lvl.powf(1.35);
-                    len += pulse * max_len * 0.3 * (-f * 3.5).exp();
-                    len *= belly;
-                    let (tip, base) = colors(f, belly);
-                    let y = y0 + total - (i as f32 + 1.) * (bw + gap) + gap;
-                    let (xa, xb) = if left {
-                        (ex, ex + len.max(2.))
-                    } else {
-                        (ex - len.max(2.), ex)
-                    };
-                    let (ga, gb) = if left {
-                        (ex, ex + len.max(2.) + 6.)
-                    } else {
-                        (ex - len.max(2.) - 6., ex)
-                    };
-                    p.gradient(
-                        Rect { min: vec2(ga, y - 5.), max: vec2(gb, y + bw + 5.) },
-                        Corner::Capsule,
-                        base.alpha(0.03),
-                        tip.alpha(0.16 * glow),
-                        vec2(if left { 0. } else { 1. }, 0.),
-                    );
-                    p.gradient(
-                        Rect { min: vec2(xa, y), max: vec2(xb, y + bw) },
-                        Corner::Capsule,
-                        if left { tip } else { base },
-                        if left { base } else { tip },
-                        vec2(1., 0.),
-                    );
-                }
-                let mut y = safe.top();
-                while y < safe.bottom() {
-                    let f = 1. - (y - safe.top()) / span.max(1.);
-                    let (tip, _) = colors(f, 1.);
-                    let ph = (y * 0.012 - t * 1.4).sin() * 0.5 + 0.5;
-                    if left {
-                        p.fill(Rect { min: vec2(ex, y), max: vec2(ex + 11., (y + 13.).min(safe.bottom())) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
-                        p.fill(Rect { min: vec2(ex, y), max: vec2(ex + 3., (y + 13.).min(safe.bottom())) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
-                    } else {
-                        p.fill(Rect { min: vec2(ex - 11., y), max: vec2(ex, (y + 13.).min(safe.bottom())) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
-                        p.fill(Rect { min: vec2(ex - 3., y), max: vec2(ex, (y + 13.).min(safe.bottom())) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
-                    }
-                    y += 13.;
-                }
-            }
-        }
         // ---- snow physics ----
         let st = &mut self.v.stage;
         let dt = (now - st.snow_at).clamp(0., 0.1) as f32;
@@ -1014,14 +1047,28 @@ impl Desk {
         if st.bank.len() != bins {
             st.bank = vec![0.; bins];
         }
-        st.spawn_acc += dt * (a.width() / 38.).clamp(22., 48.);
+        if st.snow_started_at == 0. {
+            st.snow_started_at = now;
+        } else if now - st.snow_started_at > 300. {
+            // Every five minutes the snow starts over: old flakes,
+            // caps and bank melt away and a fresh fall begins.
+            st.snow.clear();
+            for h in &mut st.bank {
+                *h = 0.;
+            }
+            for pile in &mut st.piles {
+                *pile = 0.;
+            }
+            st.snow_started_at = now;
+        }
+        st.spawn_acc += dt * 15.;
         while st.spawn_acc >= 1. {
             st.spawn_acc -= 1.;
             if st.snow.len() >= 420 {
                 continue;
             }
             let kind_r = rand01(&mut st.seed);
-            let kind = if kind_r < 0.42 { 0u8 } else if kind_r < 0.74 { 1 } else if kind_r < 0.93 { 2 } else { 3 };
+            let kind = if kind_r < 0.45 { 0u8 } else if kind_r < 0.82 { 1 } else { 2 };
             let r = match kind {
                 0 => 1.2 + rand01(&mut st.seed) * 2.2,
                 1 => 4.5 + rand01(&mut st.seed) * 3.5,

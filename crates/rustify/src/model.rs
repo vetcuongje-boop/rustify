@@ -693,6 +693,10 @@ pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
 pub struct View {
     pub eq: equalizer::Editor,
+    pub splash_at: f64,
+    pub splash_img: Option<ImageId>,
+    pub splash_tried: bool,
+    pub splash_done: bool,
     pub plan: String,
     pub market: String,
     pub edit_when_ready: Option<String>,
