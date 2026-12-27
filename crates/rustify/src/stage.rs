@@ -815,7 +815,7 @@ impl Desk {
         }
         let mut edges = Vec::with_capacity(bands + 1);
         for i in 0..=bands {
-            edges.push(28. * (17_000. / 28.).powf(i as f32 / bands as f32));
+            edges.push(28f32 * (17_000f32 / 28f32).powf(i as f32 / bands as f32));
         }
         {
             let spec = self.v.stage.wave_spec.as_mut().unwrap();
