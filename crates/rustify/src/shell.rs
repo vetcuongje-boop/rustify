@@ -303,7 +303,7 @@ impl Desk {
             self.v.splash_done = true;
             return;
         }
-        let e = ctx.time - self.v.splash_at;
+        let e = (ctx.time - self.v.splash_at) as f32;
         let alpha = if e < 0.35 {
             (e / 0.35).clamp(0., 1.)
         } else if e < 1.25 {
