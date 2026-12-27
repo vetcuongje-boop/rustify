@@ -72,26 +72,26 @@ mod tests {
     fn effects_survive_presets_and_output_switches() {
         let mut e = Extras::default();
         e.eq_enabled = true;
-        assert_eq!(e.eq_config().effect, EqEffect::None);
+        assert_eq!(e.eq_config().chain[0], EqEffect::None);
         e.eq_effect = EqEffect::Underwater.index() as u8;
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
         e.preset(2);
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
         let speakers = e.profile();
         e.switch_eq_output(Some("Headphones".into()));
         e.eq_effect = EqEffect::Reverb.index() as u8;
         let headphones = e.profile();
         e.switch_eq_output(None);
         assert_eq!(e.profile(), speakers);
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
         e.switch_eq_output(Some("Headphones".into()));
         assert_eq!(e.profile(), headphones);
-        assert_eq!(e.eq_config().effect, EqEffect::Reverb);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Reverb);
         let mut e: Extras = serde_json::from_slice(&serde_json::to_vec(&e).unwrap()).unwrap();
         e.validate_eq();
-        assert_eq!(e.eq_config().effect, EqEffect::Reverb);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Reverb);
         e.switch_eq_output(None);
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
     }
 
     #[test]
@@ -215,17 +215,37 @@ impl Extras {
         self.eq_enabled = p.enabled;
         self.eq_preset = p.preset.min(EQ_CUSTOM);
         self.eq_effect = EqEffect::from_index(p.effect as usize).index() as u8;
+        self.eq_chain = if p.effect > 0 { vec![p.effect] } else { Vec::new() };
         self.eq_name = p.name.filter(|n| {
             self.eq_saved
                 .iter()
                 .any(|(name, c)| name == n && *c == p.curve)
         });
     }
+    /// The active effect chain as indices: the stored multi-select,
+    /// or the legacy single effect while the chain is empty.
+    fn eq_chain_list(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for v in &self.eq_chain {
+            let i = *v as usize;
+            if i > 0 && i < EqEffect::ALL.len() && !out.contains(&i) {
+                out.push(i);
+            }
+        }
+        if out.is_empty() && self.eq_effect > 0 {
+            out.push(self.eq_effect as usize);
+        }
+        out.truncate(6);
+        out
+    }
     pub fn eq_config(&self) -> EqConfig {
         let mut cfg = self.profile().curve.config(self.eq_enabled);
-        cfg.effect = EqEffect::from_index(self.eq_effect as usize);
-        let i = cfg.effect.index();
-        cfg.fx = [self.fx_value(i, 0), self.fx_value(i, 1), self.fx_value(i, 2)];
+        let list = self.eq_chain_list();
+        for (n, i) in list.iter().enumerate() {
+            cfg.chain[n] = EqEffect::from_index(*i);
+            cfg.fxs[n] = [self.fx_value(*i, 0), self.fx_value(*i, 1), self.fx_value(*i, 2)];
+        }
+        cfg.chain_len = list.len().min(6) as u8;
         cfg
     }
     /// A stored knob value, or its default while still untouched (0).
@@ -364,7 +384,8 @@ impl Desk {
         let trim = if narrow && manual { 38. } else { 0. };
         let fx_cols = ((w / 104.).floor() as usize).clamp(3, 6);
         let fx_rows = (EqEffect::ALL.len() + fx_cols - 1) / fx_cols;
-        let fx_extra = fx_rows as f32 * 36. + 96. - 36.;
+        let knob_rows = self.extra.eq_chain_list().len().max(1) as f32;
+        let fx_extra = fx_rows as f32 * 36. + knob_rows * 98. + 24. - 36.;
         let card = ui.allocate(vec2(width, 446. + view + trim + fx_extra));
         if !card.intersects(&ui.clip) {
             return;
@@ -372,6 +393,7 @@ impl Desk {
         let line = |y: f32, h: f32| sub(card, 16., y, w, h);
         let before = self.extra.profile();
         let fx_before = self.extra.eq_fx.clone();
+        let chain_before = self.extra.eq_chain.clone();
         let mut persist = false;
         let mut held = false;
         surface(ui, card, 23., 0.);
@@ -569,24 +591,46 @@ impl Desk {
 
         let b = line(392. + view + trim, 36.);
         text(ui, sub(b, 0., 0., 52., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
-        let cur_fx = EqEffect::from_index(self.extra.eq_effect as usize);
+        let chain_now = self.extra.eq_chain_list();
         let bw = (w - 60. - (fx_cols as f32 - 1.) * 6.) / fx_cols as f32;
         for (i, e) in EqEffect::ALL.iter().enumerate() {
             let at = sub(b, 60. + (i % fx_cols) as f32 * (bw + 6.), (i / fx_cols) as f32 * 36., bw, 30.);
-            if chip(ui, ("eq-fx", i), at, tr(e.label()), 12.5, cur_fx.index() == i) && cur_fx.index() != i {
-                self.extra.eq_effect = i as u8;
+            let in_chain = if i == 0 { chain_now.is_empty() } else { chain_now.contains(&i) };
+            if chip(ui, ("eq-fx", i), at, tr(e.label()), 12.5, in_chain) {
+                if i == 0 {
+                    self.extra.eq_chain.clear();
+                    self.extra.eq_effect = 0;
+                } else if in_chain {
+                    self.extra.eq_chain.retain(|v| *v as usize != i);
+                    self.extra.eq_effect = self.extra.eq_chain.first().copied().unwrap_or(0);
+                } else if chain_now.len() >= 6 {
+                    ui.ctx.toast(Some(Icon::Sliders), tr("At most 6 effects"));
+                } else {
+                    self.extra.eq_chain.push(i as u8);
+                    self.extra.eq_effect = self.extra.eq_chain.first().copied().unwrap_or(0);
+                }
             }
         }
-        let fx = EqEffect::from_index(self.extra.eq_effect as usize);
+        let chain_fx: Vec<EqEffect> = {
+            let list = self.extra.eq_chain_list();
+            if list.is_empty() {
+                vec![EqEffect::None]
+            } else {
+                list.iter().map(|i| EqEffect::from_index(*i)).collect()
+            }
+        };
+        let fx = chain_fx[0];
         let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { MUTED };
-        if fx != EqEffect::None {
+        {
             let ky = b.top() + fx_rows as f32 * 36. + 14.;
-            held |= self.fx_knobs(ui, fx, ky);
+            for (n, e) in chain_fx.iter().enumerate() {
+                held |= self.fx_knobs(ui, *e, ky + n as f32 * 98.);
+            }
         }
-        text(ui, sub(b, 60., fx_rows as f32 * 36. + 86., w - 60., 24.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        text(ui, sub(b, 60., fx_rows as f32 * 36. + chain_fx.len() as f32 * 98. + 16., w - 60., 24.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
 
         let profile_changed = before != self.extra.profile();
-        if profile_changed || fx_before != self.extra.eq_fx {
+        if profile_changed || fx_before != self.extra.eq_fx || chain_before != self.extra.eq_chain {
             if profile_changed && !self.v.eq.dragging {
                 self.v.eq.undo = Some(before);
                 self.v.eq.redo = swapping && !self.v.eq.redo;

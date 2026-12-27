@@ -594,6 +594,10 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
+    /// Chained effects by index, in click order, at most six.
+    /// Empty falls back to the legacy single `eq_effect`.
+    #[serde(default)]
+    pub eq_chain: Vec<u8>,
     /// Effect knob values by effect index, three per effect; 0 is
     /// untouched and reads back as the knob's own default. A vec so
     /// older two-knob files still load (see `Extras::fx_value`).
