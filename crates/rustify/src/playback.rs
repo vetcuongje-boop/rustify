@@ -862,7 +862,7 @@ impl Desk {
             self.v.pane = Pane::None
         }
         match pane {
-            Pane::Equalizer => self.equalizer(ui),
+            Pane::Equalizer => ScrollArea::new().id("eq-scroll").show(ui, |ui| self.equalizer(ui)),
             Pane::Queue => self.queue(ui),
             Pane::Details => self.details(ui),
             Pane::Connect => self.connect_pane(ui),

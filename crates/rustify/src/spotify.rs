@@ -371,7 +371,7 @@ impl Desk {
                 Pane::Queue => self.queue(ui),
                 Pane::Connect => self.connect_pane(ui),
                 Pane::AudioOutput => self.devices(ui),
-                Pane::Equalizer => self.equalizer(ui),
+                Pane::Equalizer => ScrollArea::new().id("eq-scroll").show(ui, |ui| self.equalizer(ui)),
                 _ => self.now_playing_view(ui),
             }
         })

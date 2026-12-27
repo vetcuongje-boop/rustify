@@ -313,13 +313,16 @@ impl Desk {
             } else {
                 self.backdrop(ctx, g)
             }
+            self.wave_back(ctx);
             self.phone_layout(ctx)
         } else if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+            self.wave_back(ctx);
             self.spotify_layout(ctx)
         } else {
             self.backdrop(ctx, g);
+            self.wave_back(ctx);
             self.layout(ctx)
         }
         {

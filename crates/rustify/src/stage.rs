@@ -56,6 +56,10 @@ pub struct Stage {
     seed: u32,
     /// Snow bank along the bottom edge, one height per column.
     bank: Vec<f32>,
+    /// Real spectrum driving the background wave bars.
+    wave_spec: Option<rustify_player::Spectrum>,
+    wave_levels: Vec<f32>,
+    wave_at: f64,
 }
 /// Name of a cover-bounce mode (see `Extras::bounce`), for the tool button
 /// tooltip and the toast shown when cycling.
@@ -787,12 +791,121 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
     }
-    /// The living layer over the whole interface, drawn last by the
-    /// shell on every page: a music wave rising from the bottom edge
-    /// of the screen (rainbow, in the cover's colours, or the theme
-    /// accent) over a softened strip, and snowfall that settles on
-    /// the cover and buttons it crosses and piles into a bank along
-    /// the bottom edge. Both ride the bounce mode.
+    /// The music wave on the bottom edge, painted into the background
+    /// layer behind the whole interface: a soft wash grounding it and
+    /// bars driven by the real spectrum, so the low bars jump with
+    /// the bass, the high ones with the treble, and the beat pulse
+    /// kicks the left end. The snow bank along the bottom edge lives
+    /// here too; its physics run in [`Self::atmosphere`].
+    pub(crate) fn wave_back(&mut self, ctx: &mut Context) {
+        if self.extra.bounce == 0 || ctx.theme.reduce_motion || self.audio.now_playing.is_none() {
+            return;
+        }
+        self.bounce_amount(ctx);
+        let now = ctx.time;
+        let t = now as f32;
+        let bands = 64usize;
+        let dt = (now - self.v.stage.wave_at).clamp(0., 0.1) as f32;
+        self.v.stage.wave_at = now;
+        if self.v.stage.wave_levels.len() != bands {
+            self.v.stage.wave_levels = vec![0.; bands];
+        }
+        if self.v.stage.wave_spec.is_none() {
+            self.v.stage.wave_spec = Some(rustify_player::Spectrum::default());
+        }
+        let mut edges = Vec::with_capacity(bands + 1);
+        for i in 0..=bands {
+            edges.push(28. * (17_000. / 28.).powf(i as f32 / bands as f32));
+        }
+        {
+            let spec = self.v.stage.wave_spec.as_mut().unwrap();
+            spec.read(self.player.equalizer(), &edges, &mut self.v.stage.wave_levels);
+        }
+        if !self.audio.is_playing() {
+            let d = (-dt * 2.5).exp();
+            for l in &mut self.v.stage.wave_levels {
+                *l *= d;
+            }
+        }
+        let pulse = self.v.stage.bounce_pulse;
+        let cover = self.cover_color(self.audio.now_playing.as_ref().map(|s| (&s.art, s.color)));
+        let a = ctx.screen;
+        let max_h = (a.height() * 0.16).clamp(52., 118.);
+        let mut p = ctx.background();
+        let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.3), max: a.max };
+        p.gradient(band, 0., Color::black(0.), Color::black(0.16), vec2(0., 1.));
+        let bw = 6.;
+        let gap = 4.;
+        let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
+        let total = n as f32 * bw + (n as f32 - 1.) * gap;
+        let x0 = a.center().x - total * 0.5;
+        for i in 0..n {
+            let f = i as f32 / n.max(1) as f32;
+            let pos = f * (bands - 1) as f32;
+            let lo = pos.floor() as usize;
+            let frac = pos - lo as f32;
+            let lvl = self.v.stage.wave_levels[lo] * (1. - frac)
+                + self.v.stage.wave_levels[(lo + 1).min(bands - 1)] * frac;
+            let mut h = max_h * lvl.powf(1.35);
+            // The beat kicks the bass end of the spectrum.
+            h += pulse * max_h * 0.3 * (-f * 3.5).exp();
+            let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
+            h *= belly;
+            let (tip, base) = match self.extra.wave_color {
+                1 => (
+                    cover.lerp(Color::white(1.), 0.15 + 0.3 * belly).alpha(0.95),
+                    cover.fade(0.22),
+                ),
+                2 => {
+                    let ac = accent_color();
+                    (ac.lerp(Color::white(1.), 0.1 + 0.25 * belly).alpha(0.95), ac.fade(0.22))
+                }
+                _ => {
+                    let c = Color::from_hsv(((f * 300. + t * 22.) % 360.) / 360., 0.82, 1.);
+                    (c.alpha(0.95), c.fade(0.22))
+                }
+            };
+            let x = x0 + i as f32 * (bw + gap);
+            p.gradient(
+                Rect { min: vec2(x, a.bottom() - h.max(2.)), max: vec2(x + bw, a.bottom()) },
+                Corner::Capsule,
+                tip,
+                base,
+                vec2(0., 1.),
+            );
+        }
+        // The snow bank: bright where it crests, icy at the foot,
+        // with a few grains twinkling in the pile.
+        let bin_w = 16.;
+        for bi in 0..self.v.stage.bank.len() {
+            let h = self.v.stage.bank[bi];
+            if h <= 0.4 {
+                continue;
+            }
+            let bx = a.left() + bi as f32 * bin_w;
+            let crest = Color::white(0.95).lerp(Color::hex(0xcfe4fa), 1. - (h / 26.).clamp(0., 1.));
+            p.gradient(
+                Rect { min: vec2(bx, a.bottom() - h), max: vec2(bx + bin_w + 0.5, a.bottom()) },
+                0.,
+                crest,
+                Color::hex(0xbdd8f2).alpha(0.9),
+                vec2(0., 1.),
+            );
+            if h > 2. {
+                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h), vec2(bin_w * 1.15, 5.)), Corner::Capsule, Color::white(0.9));
+            }
+            if bi % 7 == 3 {
+                let tw = (0.35 + 0.3 * (t * 2.6 + bi as f32 * 1.7).sin()).clamp(0.1, 0.7);
+                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h * 0.6), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+            }
+        }
+    }
+
+    /// Falling snow and settled caps over the interface, drawn last
+    /// by the shell. The wave itself lives in the background layer
+    /// (see [`Self::wave_back`]), so nothing here smears the controls
+    /// underneath: flakes are small, translucent and in front, like
+    /// snow on a window. Both ride the bounce mode.
     pub(crate) fn atmosphere(&mut self, ui: &mut Ui) {
         let a = ui.available();
         if self.extra.bounce == 0 || ui.ctx.theme.reduce_motion {
@@ -802,63 +915,15 @@ impl Desk {
             for pile in &mut st.piles {
                 *pile = 0.;
             }
+            for l in &mut st.wave_levels {
+                *l = 0.;
+            }
             st.surfaces.clear();
             st.snow_at = ui.ctx.time;
             return;
         }
-        let env = self.bounce_amount(ui.ctx);
         let now = ui.ctx.time;
         let t = now as f32;
-        if self.audio.now_playing.is_some() {
-            // ---- the wave along the bottom edge ----
-            let cover = self.cover_color(self.audio.now_playing.as_ref().map(|s| (&s.art, s.color)));
-            let max_h = (a.height() * 0.16).clamp(56., 124.);
-            let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.15), max: a.max };
-            let mut p = ui.painter();
-            // Soften whatever sits behind the wave, then ground it
-            // with a fade into the edge of the screen.
-            p.blur(band, 0., 9.);
-            p.gradient(band, 0., Color::black(0.), Color::black(0.2), vec2(0., 1.));
-            let bw = 6.;
-            let gap = 4.;
-            let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
-            let total = n as f32 * bw + (n as f32 - 1.) * gap;
-            let x0 = a.center().x - total * 0.5;
-            for i in 0..n {
-                let f = i as f32 / n.max(1) as f32;
-                // Layered sines: the bars breathe smoothly instead of
-                // snapping, and travel along the edge like a swell.
-                let s = (t * 2.0 + f * 9.0).sin() * 0.5
-                    + (t * 3.1 + f * 23.0 + 1.7).sin() * 0.32
-                    + (t * 4.7 - f * 29.0 + 4.1).sin() * 0.18;
-                let v = 0.5 + 0.5 * s;
-                let belly = 0.55 + 0.45 * (f * std::f32::consts::PI).sin();
-                let h = max_h * belly * (0.2 + 0.8 * env) * (0.35 + 0.65 * v);
-                let (tip, base) = match self.extra.wave_color {
-                    1 => (
-                        cover.lerp(Color::white(1.), 0.15 + 0.3 * belly).alpha(0.95),
-                        cover.fade(0.22),
-                    ),
-                    2 => {
-                        let ac = accent_color();
-                        (ac.lerp(Color::white(1.), 0.1 + 0.25 * belly).alpha(0.95), ac.fade(0.22))
-                    }
-                    _ => {
-                        let c = Color::from_hsv(((f * 300. + t * 22.) % 360.) / 360., 0.82, 1.);
-                        (c.alpha(0.95), c.fade(0.22))
-                    }
-                };
-                let x = x0 + i as f32 * (bw + gap);
-                p.gradient(
-                    Rect { min: vec2(x, a.bottom() - h.max(2.)), max: vec2(x + bw, a.bottom()) },
-                    Corner::Capsule,
-                    tip,
-                    base,
-                    vec2(0., 1.),
-                );
-            }
-        }
-        // ---- snow over everything ----
         let st = &mut self.v.stage;
         let dt = (now - st.snow_at).clamp(0., 0.1) as f32;
         st.snow_at = now;
@@ -908,12 +973,12 @@ impl Desk {
             });
         }
         // The bank settles like a real pile: neighbours level into
-        // each other while the whole drifts down a slow melt.
+        // each other while the whole slowly slumps away.
         for i in 0..bins {
             let l = st.bank[i.saturating_sub(1)];
             let r = st.bank[(i + 1).min(bins - 1)];
             st.bank[i] += ((l + r) * 0.5 - st.bank[i]) * dt * 0.12;
-            st.bank[i] = (st.bank[i] - dt * 0.3).max(0.);
+            st.bank[i] *= (-dt * 0.03).exp();
         }
         let mut p = ui.painter();
         let mut i = 0;
@@ -926,8 +991,10 @@ impl Desk {
                 (f.x + (t * 0.9 + f.phase).sin() * f.sway, f.y, f.r, f.vy, f.kind, f.rot, f.alpha, f.tint)
             };
             let prev_bottom = y + r - vy * dt;
-            // Land on a button or the cover it crosses.
-            let mut hit: Option<usize> = None;
+            // Land on a button or the cover it crosses. Narrow tops
+            // gain height faster than the wide cover, the way real
+            // snow mounds on a rail sooner than on a roof.
+            let mut hit: Option<(usize, f32)> = None;
             let mut top = f32::INFINITY;
             for (id, srect) in &st.surfaces {
                 if x >= srect.left() && x <= srect.right()
@@ -936,21 +1003,21 @@ impl Desk {
                     && srect.top() < top
                 {
                     top = srect.top();
-                    hit = Some(*id);
+                    hit = Some((*id, srect.width()));
                 }
             }
-            if let Some(id) = hit {
+            if let Some((id, wdt)) = hit {
                 if id >= st.piles.len() {
                     st.piles.resize(id + 1, 0.);
                 }
-                st.piles[id] += r * 0.5;
+                st.piles[id] += r * 0.5 * (44. / wdt.max(1.)).clamp(0.4, 2.2);
                 st.snow.swap_remove(i);
                 continue;
             }
             // Land on the snow bank along the bottom edge.
             let bin = (((x - a.left()) / bin_w) as usize).min(bins - 1);
             if y + r >= a.bottom() - st.bank[bin] {
-                st.bank[bin] = (st.bank[bin] + r * 0.45).min(34.);
+                st.bank[bin] = (st.bank[bin] + r * 0.45).min(40.);
                 st.snow.swap_remove(i);
                 continue;
             }
@@ -988,46 +1055,38 @@ impl Desk {
             }
             i += 1;
         }
-        // The bank itself: bright where it crests, icy at the foot,
-        // with a few grains twinkling in the pile.
-        for bi in 0..bins {
-            let h = st.bank[bi];
-            if h <= 0.4 {
-                continue;
-            }
-            let bx = a.left() + bi as f32 * bin_w;
-            let crest = Color::white(0.95).lerp(Color::hex(0xcfe4fa), 1. - (h / 26.).clamp(0., 1.));
-            p.gradient(
-                Rect { min: vec2(bx, a.bottom() - h), max: vec2(bx + bin_w + 0.5, a.bottom()) },
-                0.,
-                crest,
-                Color::hex(0xbdd8f2).alpha(0.9),
-                vec2(0., 1.),
-            );
-            if h > 2. {
-                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h), vec2(bin_w * 1.15, 5.)), Corner::Capsule, Color::white(0.9));
-            }
-            if bi % 7 == 3 {
-                let tw = (0.35 + 0.3 * (t * 2.6 + bi as f32 * 1.7).sin()).clamp(0.1, 0.7);
-                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h * 0.6), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
-            }
-        }
-        // Caps settled on buttons and the cover, melting slowly.
+        // Caps settled on buttons and the cover. Height comes from
+        // the settled volume and melts proportionally, so a wide
+        // cover wears a thin layer while buttons mound up sooner;
+        // the surface is a strip with a row of wobbling lumps, the
+        // way wind-packed snow scallops along an edge.
         for pile in &mut st.piles {
-            *pile = (*pile - dt * 0.3).max(0.);
+            *pile *= (-dt * 0.22).exp();
         }
         for (id, srect) in &st.surfaces {
             let pile = st.piles.get(*id).copied().unwrap_or(0.);
-            if pile <= 0.01 {
+            let h = (pile * 0.3).min(10.);
+            if h < 0.7 {
                 continue;
             }
-            let h = (1.5 + pile * 0.35).min(11.);
-            let cap = Rect { min: vec2(srect.left(), srect.top() - h), max: vec2(srect.right(), srect.top() + 1.5) };
-            p.fill(cap, Corner::Capsule, Color::hex(0xe8f2fc).alpha(0.95));
-            let bump = (srect.width() * 0.22).max(5.);
-            for bx in [srect.left() + srect.width() * 0.28, srect.left() + srect.width() * 0.72] {
-                p.fill(Rect::from_center_size(vec2(bx, srect.top() - h * 0.7), vec2(bump, bump)), Corner::Capsule, Color::white(0.92));
+            let wdt = srect.width();
+            p.fill(
+                Rect { min: vec2(srect.left(), srect.top() - h * 0.55), max: vec2(srect.right(), srect.top() + 1.) },
+                Corner::Capsule,
+                Color::hex(0xe9f3fd).alpha(0.95),
+            );
+            let lump = (wdt / 5.).clamp(5., 13.);
+            let step = lump * 0.8;
+            let count = ((wdt + step * 0.5) / step).ceil() as usize;
+            for i in 0..count {
+                let cx = srect.left() + step * (i as f32 + 0.5)
+                    + (*id as f32 * 3.7 + i as f32 * 2.9).sin() * 1.6;
+                let grow = 0.6 + 0.4 * (0.5 + 0.5 * (*id as f32 * 1.3 + i as f32 * 2.3).sin());
+                let d = lump * grow;
+                p.fill(Rect::from_center_size(vec2(cx, srect.top() - h * 0.55), vec2(d, d)), Corner::Capsule, Color::white(0.95));
             }
+            let tw = (0.4 + 0.3 * (t * 2.2 + *id as f32 * 1.9).sin()).clamp(0.15, 0.7);
+            p.fill(Rect::from_center_size(vec2(srect.center().x, srect.top() - h - 1.), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
         }
         st.surfaces.clear();
     }
