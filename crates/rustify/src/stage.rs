@@ -838,6 +838,8 @@ impl Desk {
         self.bounce_amount(ui.ctx);
         let now = ui.ctx.time;
         let t = now as f32;
+        let safe = ui.ctx.safe;
+        ui.ctx.request_repaint();
         let mut p = ui.painter();
         if self.audio.now_playing.is_some() {
             // ---- the wave: real spectrum, halo glow, edge strip ----
@@ -866,7 +868,6 @@ impl Desk {
             }
             let pulse = self.v.stage.bounce_pulse;
             let cover = self.cover_color(self.audio.now_playing.as_ref().map(|s| (&s.art, s.color)));
-            let safe = ui.ctx.safe;
             let edge = match self.extra.wave_dir {
                 1 => 0,
                 2 => 1,
@@ -1005,7 +1006,6 @@ impl Desk {
         let st = &mut self.v.stage;
         let dt = (now - st.snow_at).clamp(0., 0.1) as f32;
         st.snow_at = now;
-        ui.ctx.request_repaint();
         if st.seed == 0 {
             st.seed = ((now * 1_000_000.) as u32) | 1;
         }
