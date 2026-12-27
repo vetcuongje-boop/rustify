@@ -253,6 +253,7 @@ impl Desk {
         let mut pos = displayed_progress(self.audio.position_ms, duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
+        self.v.stage.surfaces.push((40, b));
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
                 Slider::new(&mut pos, 0.0..=1.0)

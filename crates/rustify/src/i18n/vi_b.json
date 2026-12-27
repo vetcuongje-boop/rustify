@@ -741,5 +741,9 @@
  "Wave color": "Kolor fali",
  "Rainbow": "Tęcza",
  "Cover palette": "Kolory okładki",
- "Accent": "Akcent"
+ "Accent": "Akcent",
+ "Wave: Auto": "Fala: Auto",
+ "Wave: Bottom": "Fala: Dół",
+ "Wave: Left": "Fala: Lewa",
+ "Wave: Right": "Fala: Prawa"
 }

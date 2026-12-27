@@ -22,6 +22,10 @@ struct Flake {
     tint: Color,
 }
 
+fn f_phase_pick(c: Color) -> f32 {
+    (c.to_array()[0] * 61.7 + c.to_array()[1] * 37.3 + c.to_array()[2] * 17.9).fract().abs()
+}
+
 fn rand01(seed: &mut u32) -> f32 {
     *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
     (*seed >> 8) as f32 / 16_777_216.
@@ -60,6 +64,9 @@ pub struct Stage {
     wave_spec: Option<rustify_player::Spectrum>,
     wave_levels: Vec<f32>,
     wave_at: f64,
+    /// Long-press timing on the wave palette button (direction).
+    wave_press_at: f64,
+    wave_press_fired: bool,
 }
 /// Name of a cover-bounce mode (see `Extras::bounce`), for the tool button
 /// tooltip and the toast shown when cycling.
@@ -82,6 +89,15 @@ fn bounce_name(mode: u8) -> &'static str {
         3 => "Bounce: Beat",
         4 => "Bounce: All",
         _ => "Bounce: Off",
+    }
+}
+
+fn wave_dir_name(mode: u8) -> &'static str {
+    match mode {
+        1 => "Wave: Bottom",
+        2 => "Wave: Left",
+        3 => "Wave: Right",
+        _ => "Wave: Auto",
     }
 }
 
@@ -613,8 +629,8 @@ impl Desk {
                     self.verse(ui, sub(b, col + gap, 0., w - col - gap, h), t, self.audio.position_ms, w >= 760., false)
                 }
             } else {
-                let z = (w * 0.46).min(h - 24.).min(640.);
-                let deck = (w - z - gap).min(440.);
+                let z = (w * 0.46).min(h - 24.).min(if h < w { 760. } else { 640. });
+                let deck = (w - z - gap).min(if h < w { 560. } else { 440. });
                 let x = (w - z - gap - deck) * 0.5;
                 self.stage_art(ui, sub(b, x, (h - z) * 0.5, z, z));
                 // Most titles take one of the two lines, so the middle of the deck lies lower.
@@ -791,12 +807,18 @@ impl Desk {
             self.song_menu(ui.ctx)
         }
     }
-    /// The music wave on the bottom edge, painted into the background
-    /// layer behind the whole interface: a soft wash grounding it and
-    /// bars driven by the real spectrum, so the low bars jump with
-    /// the bass, the high ones with the treble, and the beat pulse
-    /// kicks the left end. The snow bank along the bottom edge lives
-    /// here too; its physics run in [`Self::atmosphere`].
+    /// The music wave on a screen edge, painted into the background
+    /// layer behind the whole interface. Bars are driven by the real
+    /// spectrum: bass lifts its end, treble the other, and the beat
+    /// pulse kicks the bass side. Each bar carries a soft halo, so
+    /// the wave glows without blurring anything over it, and a
+    /// flowing rainbow-amber strip runs along the edge itself,
+    /// brightening with the beat. Orientation: bottom, left or
+    /// right (auto follows the aspect); vertical spans keep inside
+    /// the safe area so a notch or island never covers the ends.
+    /// The snow bank along the bottom edge lives here too, as
+    /// stepped blocks over an ice sheet; its physics run in
+    /// [`Self::atmosphere`].
     pub(crate) fn wave_back(&mut self, ctx: &mut Context) {
         if self.extra.bounce == 0 || ctx.theme.reduce_motion || self.audio.now_playing.is_none() {
             return;
@@ -830,28 +852,25 @@ impl Desk {
         let pulse = self.v.stage.bounce_pulse;
         let cover = self.cover_color(self.audio.now_playing.as_ref().map(|s| (&s.art, s.color)));
         let a = ctx.screen;
-        let max_h = (a.height() * 0.16).clamp(52., 118.);
-        let mut p = ctx.background();
-        let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.3), max: a.max };
-        p.gradient(band, 0., Color::black(0.), Color::black(0.16), vec2(0., 1.));
-        let bw = 6.;
-        let gap = 4.;
-        let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
-        let total = n as f32 * bw + (n as f32 - 1.) * gap;
-        let x0 = a.center().x - total * 0.5;
-        for i in 0..n {
-            let f = i as f32 / n.max(1) as f32;
+        let safe = ctx.safe;
+        // 0 bottom, 1 left, 2 right (after auto resolves).
+        let edge = match self.extra.wave_dir {
+            1 => 0,
+            2 => 1,
+            3 => 2,
+            _ => {
+                if a.width() >= a.height() { 1 } else { 0 }
+            }
+        };
+        let lvl_at = |f: f32| {
             let pos = f * (bands - 1) as f32;
             let lo = pos.floor() as usize;
             let frac = pos - lo as f32;
-            let lvl = self.v.stage.wave_levels[lo] * (1. - frac)
-                + self.v.stage.wave_levels[(lo + 1).min(bands - 1)] * frac;
-            let mut h = max_h * lvl.powf(1.35);
-            // The beat kicks the bass end of the spectrum.
-            h += pulse * max_h * 0.3 * (-f * 3.5).exp();
-            let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
-            h *= belly;
-            let (tip, base) = match self.extra.wave_color {
+            let levels = &self.v.stage.wave_levels;
+            levels[lo] * (1. - frac) + levels[(lo + 1).min(bands - 1)] * frac
+        };
+        let colors = |f: f32, belly: f32| -> (Color, Color) {
+            match self.extra.wave_color {
                 1 => (
                     cover.lerp(Color::white(1.), 0.15 + 0.3 * belly).alpha(0.95),
                     cover.fade(0.22),
@@ -864,39 +883,165 @@ impl Desk {
                     let c = Color::from_hsv(((f * 300. + t * 22.) % 360.) / 360., 0.82, 1.);
                     (c.alpha(0.95), c.fade(0.22))
                 }
-            };
-            let x = x0 + i as f32 * (bw + gap);
-            p.gradient(
-                Rect { min: vec2(x, a.bottom() - h.max(2.)), max: vec2(x + bw, a.bottom()) },
-                Corner::Capsule,
-                tip,
-                base,
-                vec2(0., 1.),
-            );
+            }
+        };
+        let glow = 0.72 + 0.28 * pulse;
+        let bw = 6.;
+        let gap = 4.;
+        let mut p = ctx.background();
+        if edge == 0 {
+            // ---- along the bottom edge, bars rising ----
+            let max_h = (a.height() * 0.16).clamp(52., 118.);
+            let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.3), max: a.max };
+            p.gradient(band, 0., Color::black(0.), Color::black(0.16), vec2(0., 1.));
+            let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
+            let total = n as f32 * bw + (n as f32 - 1.) * gap;
+            let x0 = a.center().x - total * 0.5;
+            for i in 0..n {
+                let f = i as f32 / n.max(1) as f32;
+                let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
+                let lvl = lvl_at(f);
+                let mut h = max_h * lvl.powf(1.35);
+                h += pulse * max_h * 0.3 * (-f * 3.5).exp();
+                h *= belly;
+                let (tip, base) = colors(f, belly);
+                let x = x0 + i as f32 * (bw + gap);
+                let top = a.bottom() - h.max(2.);
+                p.gradient(
+                    Rect { min: vec2(x - 5., top - 6.), max: vec2(x + bw + 5., a.bottom()) },
+                    Corner::Capsule,
+                    tip.alpha(0.16 * glow),
+                    base.alpha(0.03),
+                    vec2(0., 1.),
+                );
+                p.gradient(
+                    Rect { min: vec2(x, top), max: vec2(x + bw, a.bottom()) },
+                    Corner::Capsule,
+                    tip,
+                    base,
+                    vec2(0., 1.),
+                );
+            }
+            // Flowing strip along the very edge, like light running
+            // around a border.
+            let y0 = a.bottom() - 11.;
+            let mut x = safe.left();
+            while x < safe.right() {
+                let f = (x - safe.left()) / (safe.width()).max(1.);
+                let (tip, _) = colors(f, 1.);
+                let ph = (x * 0.012 - t * 1.4).sin() * 0.5 + 0.5;
+                p.fill(Rect { min: vec2(x, y0), max: vec2((x + 13.).min(safe.right()), a.bottom()) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
+                p.fill(Rect { min: vec2(x, a.bottom() - 3.), max: vec2((x + 13.).min(safe.right()), a.bottom()) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
+                x += 13.;
+            }
+        } else {
+            // ---- along a side edge: bass at the foot, treble up ----
+            let left = edge == 1;
+            let ex = if left { safe.left() } else { safe.right() };
+            let max_len = (a.width() * 0.42).clamp(90., 320.);
+            let span = safe.height();
+            let n = (span / (bw + gap)).floor().max(8.) as usize;
+            let total = n as f32 * bw + (n as f32 - 1.) * gap;
+            let y0 = safe.bottom() - (span - total) * 0.5;
+            for i in 0..n {
+                let f = i as f32 / n.max(1) as f32;
+                let belly = 0.7 + 0.3 * (f * std::f32::consts::PI).sin();
+                let lvl = lvl_at(f);
+                let mut len = max_len * lvl.powf(1.35);
+                len += pulse * max_len * 0.3 * (-f * 3.5).exp();
+                len *= belly;
+                let (tip, base) = colors(f, belly);
+                let y = y0 + total - (i as f32 + 1.) * (bw + gap) + gap;
+                let (xa, xb) = if left {
+                    (ex, ex + len.max(2.))
+                } else {
+                    (ex - len.max(2.), ex)
+                };
+                let (ga, gb) = if left {
+                    (ex, ex + len.max(2.) + 6.)
+                } else {
+                    (ex - len.max(2.) - 6., ex)
+                };
+                p.gradient(
+                    Rect { min: vec2(ga, y - 5.), max: vec2(gb, y + bw + 5.) },
+                    Corner::Capsule,
+                    base.alpha(0.03),
+                    tip.alpha(0.16 * glow),
+                    vec2(if left { 0. } else { 1. }, 0.),
+                );
+                p.gradient(
+                    Rect { min: vec2(xa, y), max: vec2(xb, y + bw) },
+                    Corner::Capsule,
+                    if left { tip } else { base },
+                    if left { base } else { tip },
+                    vec2(1., 0.),
+                );
+            }
+            let mut y = safe.top();
+            while y < safe.bottom() {
+                let f = 1. - (y - safe.top()) / span.max(1.);
+                let (tip, _) = colors(f, 1.);
+                let ph = (y * 0.012 - t * 1.4).sin() * 0.5 + 0.5;
+                if left {
+                    p.fill(Rect { min: vec2(ex, y), max: vec2(ex + 11., (y + 13.).min(safe.bottom())) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
+                    p.fill(Rect { min: vec2(ex, y), max: vec2(ex + 3., (y + 13.).min(safe.bottom())) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
+                } else {
+                    p.fill(Rect { min: vec2(ex - 11., y), max: vec2(ex, (y + 13.).min(safe.bottom())) }, 0., tip.alpha(0.13 * glow * (0.4 + 0.6 * ph)));
+                    p.fill(Rect { min: vec2(ex - 3., y), max: vec2(ex, (y + 13.).min(safe.bottom())) }, 0., tip.alpha((0.5 + 0.5 * ph) * glow));
+                }
+                y += 13.;
+            }
         }
-        // The snow bank: bright where it crests, icy at the foot,
-        // with a few grains twinkling in the pile.
-        let bin_w = 16.;
-        for bi in 0..self.v.stage.bank.len() {
-            let h = self.v.stage.bank[bi];
-            if h <= 0.4 {
-                continue;
-            }
-            let bx = a.left() + bi as f32 * bin_w;
-            let crest = Color::white(0.95).lerp(Color::hex(0xcfe4fa), 1. - (h / 26.).clamp(0., 1.));
+        // The snow bank over an ice sheet along the foot of the
+        // screen: stepped blocks whose heights snap to a grid, the
+        // way sleet stacks in slabs, on translucent ice cracked
+        // with hairlines and trapped bubbles.
+        let bank = &self.v.stage.bank;
+        if bank.iter().any(|h| *h > 2.) {
+            let ice_h = 12.;
             p.gradient(
-                Rect { min: vec2(bx, a.bottom() - h), max: vec2(bx + bin_w + 0.5, a.bottom()) },
+                Rect { min: vec2(a.left(), a.bottom() - ice_h), max: a.max },
                 0.,
-                crest,
-                Color::hex(0xbdd8f2).alpha(0.9),
+                Color::hex(0xa9d9ff).alpha(0.42),
+                Color::hex(0x6fb6f5).alpha(0.22),
                 vec2(0., 1.),
             );
-            if h > 2. {
-                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h), vec2(bin_w * 1.15, 5.)), Corner::Capsule, Color::white(0.9));
+            let mut cs = 0x9e37_79b9u32;
+            for _ in 0..6 {
+                let mut pt = vec2(a.left() + rand01(&mut cs) * a.width() * 0.8, a.bottom() - ice_h + 2. + rand01(&mut cs) * 7.);
+                for _ in 0..4 {
+                    let nt = pt + vec2(14. + rand01(&mut cs) * 30., (rand01(&mut cs) - 0.5) * 5.);
+                    p.line(pt, nt, 0.8, Color::white(0.45));
+                    pt = nt;
+                }
             }
-            if bi % 7 == 3 {
-                let tw = (0.35 + 0.3 * (t * 2.6 + bi as f32 * 1.7).sin()).clamp(0.1, 0.7);
-                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h * 0.6), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+            for i in 0..16 {
+                let bx = a.left() + rand01(&mut cs) * a.width();
+                let by = a.bottom() - rand01(&mut cs) * ice_h;
+                let tw = (0.3 + 0.2 * (t * 1.8 + i as f32 * 2.1).sin()).clamp(0.08, 0.5);
+                p.fill(Rect::from_center_size(vec2(bx, by), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+            }
+            let bin_w = 16.;
+            let block_h = 8.;
+            for bi in 0..bank.len() {
+                let h = bank[bi];
+                if h <= 2. {
+                    continue;
+                }
+                let bx = a.left() + bi as f32 * bin_w;
+                let steps = ((h - ice_h * 0.4) / block_h).round().max(1.);
+                let top_h = ice_h * 0.4 + steps * block_h;
+                let shade = 0.94 + 0.08 * ((bi as f32 * 12.9898).sin() * 0.5 + 0.5);
+                let body = Color::white(0.96 * shade).lerp(Color::hex(0xd6e9fb), 0.25);
+                let mut y = a.bottom();
+                let mut left_h = top_h;
+                while left_h > 0. {
+                    let bh = block_h.min(left_h);
+                    y -= bh;
+                    p.fill(Rect { min: vec2(bx, y), max: vec2(bx + bin_w + 0.5, y + bh) }, 0., body);
+                    p.fill(Rect { min: vec2(bx, y), max: vec2(bx + bin_w + 0.5, y + 2.) }, 0., Color::white(0.85));
+                    left_h -= bh;
+                }
             }
         }
     }
@@ -940,11 +1085,12 @@ impl Desk {
         while st.spawn_acc >= 1. {
             st.spawn_acc -= 1.;
             let kind_r = rand01(&mut st.seed);
-            let kind = if kind_r < 0.45 { 0u8 } else if kind_r < 0.82 { 1 } else { 2 };
+            let kind = if kind_r < 0.42 { 0u8 } else if kind_r < 0.74 { 1 } else if kind_r < 0.93 { 2 } else { 3 };
             let r = match kind {
                 0 => 1.2 + rand01(&mut st.seed) * 2.2,
                 1 => 4.5 + rand01(&mut st.seed) * 3.5,
-                _ => 4. + rand01(&mut st.seed) * 2.5,
+                2 => 4. + rand01(&mut st.seed) * 2.5,
+                _ => 6.5 + rand01(&mut st.seed) * 2.5,
             };
             let tint = match (rand01(&mut st.seed) * 5.) as usize {
                 0 => Color::white(1.),
@@ -961,7 +1107,8 @@ impl Desk {
                 speed: match kind {
                     0 => 48. + rand01(&mut st.seed) * 62.,
                     1 => 34. + rand01(&mut st.seed) * 36.,
-                    _ => 40. + rand01(&mut st.seed) * 40.,
+                    2 => 40. + rand01(&mut st.seed) * 40.,
+                    _ => 38. + rand01(&mut st.seed) * 36.,
                 },
                 sway: 8. + rand01(&mut st.seed) * 16.,
                 phase: rand01(&mut st.seed) * 6.2832,
@@ -1036,7 +1183,9 @@ impl Desk {
                             let ba = ang + s * 0.9;
                             p.line(mid, mid + vec2(ba.cos(), ba.sin()) * r * 0.34, 0.9, c);
                         }
+                        p.fill(Rect::from_center_size(ctr + d * r, vec2(2.2, 2.2)), Corner::Capsule, c);
                     }
+                    p.fill(Rect::from_center_size(ctr, vec2(2.6, 2.6)), Corner::Capsule, c);
                 }
                 2 => {
                     // A four-point sparkle star.
@@ -1049,6 +1198,29 @@ impl Desk {
                     }
                     p.fill(Rect::from_center_size(ctr, vec2(2.2, 2.2)), Corner::Capsule, c);
                 }
+                3 => {
+                    // A little gift box: pastel paper, ribbon cross,
+                    // lid and a two-loop bow, swaying as it falls.
+                    let s = r;
+                    let paper = match (f_phase_pick(tint) * 4.) as usize {
+                        0 => Color::hex(0xff8fb2),
+                        1 => Color::hex(0x7fe0c3),
+                        2 => Color::hex(0xffd166),
+                        _ => Color::hex(0x7fc8ff),
+                    };
+                    let bx0 = x - s * 0.8;
+                    let bx1 = x + s * 0.8;
+                    let by0 = y - s * 0.55;
+                    let by1 = y + s * 1.0;
+                    p.fill(Rect { min: vec2(bx0, by0), max: vec2(bx1, by1) }, 2., paper.alpha(alpha));
+                    p.fill(Rect { min: vec2(x - s * 0.14, by0), max: vec2(x + s * 0.14, by1) }, 0., Color::white(0.85 * alpha));
+                    p.fill(Rect { min: vec2(bx0, y + s * 0.18), max: vec2(bx1, y + s * 0.46) }, 0., Color::white(0.8 * alpha));
+                    p.fill(Rect { min: vec2(bx0 - s * 0.14, y - s * 0.95), max: vec2(bx1 + s * 0.14, y - s * 0.5) }, 2., paper.lerp(Color::white(1.), 0.35).alpha(alpha));
+                    let bow_y = y - s * 1.12;
+                    p.fill(Rect::from_center_size(vec2(x - s * 0.42, bow_y), vec2(s * 0.62, s * 0.34)), Corner::Capsule, Color::white(0.9 * alpha));
+                    p.fill(Rect::from_center_size(vec2(x + s * 0.42, bow_y), vec2(s * 0.62, s * 0.34)), Corner::Capsule, Color::white(0.9 * alpha));
+                    p.fill(Rect::from_center_size(vec2(x, y - s * 0.82), vec2(s * 0.3, s * 0.3)), Corner::Capsule, Color::white(0.95 * alpha));
+                }
                 _ => {
                     p.fill(Rect::from_center_size(vec2(x, y), vec2(r * 2., r * 2.)), Corner::Capsule, c);
                 }
@@ -1056,12 +1228,14 @@ impl Desk {
             i += 1;
         }
         // Caps settled on buttons and the cover. Height comes from
-        // the settled volume and melts proportionally, so a wide
-        // cover wears a thin layer while buttons mound up sooner;
-        // the surface is a strip with a row of wobbling lumps, the
-        // way wind-packed snow scallops along an edge.
+        // the settled volume and melts proportionally (gone in
+        // about five seconds), so a wide cover wears a thin layer
+        // while buttons mound sooner. The shape hugs its surface:
+        // a scalloped strip just inside the cover's top edge,
+        // lumps following the arc of round buttons, a soft strip
+        // on plain bars, each grounded by a breath of shadow.
         for pile in &mut st.piles {
-            *pile *= (-dt * 0.22).exp();
+            *pile *= (-dt * 0.45).exp();
         }
         for (id, srect) in &st.surfaces {
             let pile = st.piles.get(*id).copied().unwrap_or(0.);
@@ -1070,23 +1244,68 @@ impl Desk {
                 continue;
             }
             let wdt = srect.width();
-            p.fill(
-                Rect { min: vec2(srect.left(), srect.top() - h * 0.55), max: vec2(srect.right(), srect.top() + 1.) },
-                Corner::Capsule,
-                Color::hex(0xe9f3fd).alpha(0.95),
-            );
-            let lump = (wdt / 5.).clamp(5., 13.);
-            let step = lump * 0.8;
-            let count = ((wdt + step * 0.5) / step).ceil() as usize;
-            for i in 0..count {
-                let cx = srect.left() + step * (i as f32 + 0.5)
-                    + (*id as f32 * 3.7 + i as f32 * 2.9).sin() * 1.6;
-                let grow = 0.6 + 0.4 * (0.5 + 0.5 * (*id as f32 * 1.3 + i as f32 * 2.3).sin());
-                let d = lump * grow;
-                p.fill(Rect::from_center_size(vec2(cx, srect.top() - h * 0.55), vec2(d, d)), Corner::Capsule, Color::white(0.95));
-            }
             let tw = (0.4 + 0.3 * (t * 2.2 + *id as f32 * 1.9).sin()).clamp(0.15, 0.7);
-            p.fill(Rect::from_center_size(vec2(srect.center().x, srect.top() - h - 1.), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+            match *id {
+                0 => {
+                    let inset = 16.;
+                    let x0 = srect.left() + inset;
+                    let x1 = srect.right() - inset;
+                    p.fill(Rect { min: vec2(x0 + 2., srect.top() + 1.), max: vec2(x1 - 2., srect.top() + 3.5) }, Corner::Capsule, Color::black(0.12));
+                    p.fill(
+                        Rect { min: vec2(x0, srect.top() - h * 0.5), max: vec2(x1, srect.top() + 1.) },
+                        Corner::Capsule,
+                        Color::hex(0xe9f3fd).alpha(0.94),
+                    );
+                    let lump = (wdt / 9.).clamp(10., 24.);
+                    let step = lump * 0.78;
+                    let count = (((x1 - x0) + step * 0.5) / step).ceil() as usize;
+                    for i in 0..count {
+                        let cx = x0 + step * (i as f32 + 0.5) + (*id as f32 * 3.7 + i as f32 * 2.9).sin() * 2.2;
+                        let grow = 0.55 + 0.55 * (0.5 + 0.5 * (*id as f32 * 1.3 + i as f32 * 2.1).sin());
+                        let d = lump * grow;
+                        p.fill(Rect::from_center_size(vec2(cx, srect.top() - h * 0.5), vec2(d, d)), Corner::Capsule, Color::white(0.95));
+                    }
+                    p.fill(Rect::from_center_size(vec2(srect.center().x, srect.top() - h - 1.), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+                }
+                30..=34 => {
+                    // Round buttons: lumps ride the top arc itself,
+                    // so the snow sits on the circle instead of
+                    // floating over its chord.
+                    let c = srect.center();
+                    let rad = srect.width() * 0.5;
+                    let grow_h = (0.45 + 0.55 * (h / 10.)).clamp(0.45, 1.);
+                    for k in 0..7 {
+                        let ang = -0.95 + k as f32 * (1.9 / 6.);
+                        let d0 = (rad * 0.5).clamp(5., 12.);
+                        let d = d0 * grow_h * (0.8 + 0.2 * (k as f32 * 2.3 + *id as f32 * 1.7).sin());
+                        let px = c.x + ang.sin() * (rad + d * 0.16 - 1.);
+                        let py = c.y - ang.cos() * (rad + d * 0.16 - 1.);
+                        p.fill(Rect::from_center_size(vec2(px, py + 2.), vec2(d, d)), Corner::Capsule, Color::black(0.10));
+                        p.fill(Rect::from_center_size(vec2(px, py), vec2(d, d)), Corner::Capsule, Color::white(0.96));
+                    }
+                }
+                _ => {
+                    let inset = wdt * 0.12;
+                    let x0 = srect.left() + inset;
+                    let x1 = srect.right() - inset;
+                    p.fill(Rect { min: vec2(x0 + 1., srect.top() + 1.), max: vec2(x1 - 1., srect.top() + 3.) }, Corner::Capsule, Color::black(0.12));
+                    p.fill(
+                        Rect { min: vec2(x0, srect.top() - h * 0.55), max: vec2(x1, srect.top() + 1.) },
+                        Corner::Capsule,
+                        Color::hex(0xe9f3fd).alpha(0.95),
+                    );
+                    let lump = (wdt / 6.).clamp(5., 12.);
+                    let step = lump * 0.8;
+                    let count = (((x1 - x0) + step * 0.5) / step).ceil() as usize;
+                    for i in 0..count {
+                        let cx = x0 + step * (i as f32 + 0.5) + (*id as f32 * 3.7 + i as f32 * 2.9).sin() * 1.6;
+                        let grow = 0.6 + 0.4 * (0.5 + 0.5 * (*id as f32 * 1.3 + i as f32 * 2.3).sin());
+                        let d = lump * grow;
+                        p.fill(Rect::from_center_size(vec2(cx, srect.top() - h * 0.55), vec2(d, d)), Corner::Capsule, Color::white(0.95));
+                    }
+                    p.fill(Rect::from_center_size(vec2(srect.center().x, srect.top() - h - 1.), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+                }
+            }
         }
         st.surfaces.clear();
     }
@@ -1149,11 +1368,11 @@ impl Desk {
         self.v.stage.surfaces.extend([
             (6usize, sub(a, w - 328., y + 3. - hop, 62., 30.)),
             (7, sub(a, w - 262., y + 3. - hop, 42., 30.)),
-            (8, sub(a, w - 216., y - hop, 36., 36.)),
-            (14, sub(a, w - 180., y - hop, 36., 36.)),
-            (9, sub(a, w - 144., y - hop, 36., 36.)),
-            (10, sub(a, w - 108., y - hop, 36., 36.)),
-            (11, sub(a, w - 72., y - hop, 36., 36.)),
+            (8, sub(a, w - 216. + sw(0.).x, y - hop + sw(0.).y, 36., 36.)),
+            (14, sub(a, w - 180. + sw(1.).x, y - hop + sw(1.).y, 36., 36.)),
+            (9, sub(a, w - 144. + sw(2.).x, y - hop + sw(2.).y, 36., 36.)),
+            (10, sub(a, w - 108. + sw(3.).x, y - hop + sw(3.).y, 36., 36.)),
+            (11, sub(a, w - 72. + sw(4.).x, y - hop + sw(4.).y, 36., 36.)),
             (12, sub(a, w - 36., y - hop, 36., 36.)),
         ]);
         self.volume(ui, sub(a, -6., y + 1., (w - 328.).clamp(48., 170.), 34.));
@@ -1184,10 +1403,37 @@ impl Desk {
             self.save();
             ui.ctx.toast(Some(Icon::Wave), tr(bounce_name(self.extra.bounce)));
         }
-        if icon(ui, "stage-wave-color", sub(a, w - 180. + sw(1.).x, y - hop + sw(1.).y, 36., 36.), Icon::Palette, tr("Wave color"), self.extra.wave_color != 0) {
-            self.extra.wave_color = (self.extra.wave_color + 1) % 3;
-            self.save();
-            ui.ctx.toast(Some(Icon::Palette), tr(wave_mode_name(self.extra.wave_color)));
+        {
+            let wrect = sub(a, w - 180. + sw(1.).x, y - hop + sw(1.).y, 36., 36.);
+            let (wr, wh) = hit(ui, "stage-wave-color", wrect, tr("Wave color"));
+            let on = self.extra.wave_color != 0 || self.extra.wave_dir != 0;
+            {
+                let mut p = ui.painter();
+                p.fill(wrect, Corner::Capsule, Color::white(wh * 0.115 + if on { 0.065 } else { 0. }));
+                p.icon(wrect.center(), 20., Icon::Palette, if on { accent_color() } else { MUTED });
+            }
+            // Click cycles the colour; holding the button cycles which
+            // edge of the screen the wave grows from.
+            if wr.pressed {
+                if self.v.stage.wave_press_at == 0. {
+                    self.v.stage.wave_press_at = ui.ctx.time;
+                    self.v.stage.wave_press_fired = false;
+                } else if !self.v.stage.wave_press_fired && ui.ctx.time - self.v.stage.wave_press_at > 0.45 {
+                    self.v.stage.wave_press_fired = true;
+                    self.extra.wave_dir = (self.extra.wave_dir + 1) % 4;
+                    self.save();
+                    ui.ctx.toast(Some(Icon::Wave), tr(wave_dir_name(self.extra.wave_dir)));
+                }
+            }
+            if wr.clicked() && !self.v.stage.wave_press_fired {
+                self.extra.wave_color = (self.extra.wave_color + 1) % 3;
+                self.save();
+                ui.ctx.toast(Some(Icon::Palette), tr(wave_mode_name(self.extra.wave_color)));
+            }
+            if wr.released {
+                self.v.stage.wave_press_at = 0.;
+                self.v.stage.wave_press_fired = false;
+            }
         }
         if icon(ui, "stage-eq", sub(a, w - 144. + sw(2.).x, y - hop + sw(2.).y, 36., 36.), Icon::Sliders, tr("Equalizer"), self.v.pane == Pane::Equalizer) {
             self.flip(Pane::Equalizer)

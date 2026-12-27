@@ -741,5 +741,9 @@
  "Wave color": "Màu sóng",
  "Rainbow": "Cầu vồng",
  "Cover palette": "Màu bìa",
- "Accent": "Điểm nhấn"
+ "Accent": "Điểm nhấn",
+ "Wave: Auto": "Sóng: Tự động",
+ "Wave: Bottom": "Sóng: Dưới đáy",
+ "Wave: Left": "Sóng: Bên trái",
+ "Wave: Right": "Sóng: Bên phải"
 }

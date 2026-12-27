@@ -741,5 +741,9 @@
  "Wave color": "Wellenfarbe",
  "Rainbow": "Regenbogen",
  "Cover palette": "Coverfarben",
- "Accent": "Akzent"
+ "Accent": "Akzent",
+ "Wave: Auto": "Welle: Auto",
+ "Wave: Bottom": "Welle: Unten",
+ "Wave: Left": "Welle: Links",
+ "Wave: Right": "Welle: Rechts"
 }

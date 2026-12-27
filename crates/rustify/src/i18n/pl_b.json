@@ -741,5 +741,9 @@
  "Wave color": "Цвет волны",
  "Rainbow": "Радуга",
  "Cover palette": "Цвета обложки",
- "Accent": "Акцент"
+ "Accent": "Акцент",
+ "Wave: Auto": "Волна: Авто",
+ "Wave: Bottom": "Волна: Снизу",
+ "Wave: Left": "Волна: Слева",
+ "Wave: Right": "Волна: Справа"
 }

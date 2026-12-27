@@ -741,5 +741,9 @@
  "Wave color": "Color de la onda",
  "Rainbow": "Arcoíris",
  "Cover palette": "Colores de la portada",
- "Accent": "Acento"
+ "Accent": "Acento",
+ "Wave: Auto": "Onda: Auto",
+ "Wave: Bottom": "Onda: Abajo",
+ "Wave: Left": "Onda: Izquierda",
+ "Wave: Right": "Onda: Derecha"
 }

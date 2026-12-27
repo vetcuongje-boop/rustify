@@ -531,6 +531,10 @@ pub struct Extras {
     /// Bottom wave colour: 0 rainbow, 1 the cover's palette, 2 accent.
     #[serde(default)]
     pub wave_color: u8,
+    /// Wave edge: 0 auto (bottom in portrait, left in landscape),
+    /// 1 bottom, 2 left, 3 right.
+    #[serde(default)]
+    pub wave_dir: u8,
     /// Playback speed in percent (100 is normal). 0 in old files also
     /// means normal, so no migration is needed.
     #[serde(default)]
