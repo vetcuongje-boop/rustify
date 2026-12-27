@@ -1048,8 +1048,9 @@ mod tests {
                     enabled: true,
                     gains: [gain; 12],
                     preamp: Some(6.),
-                    effect: EqEffect::None,
-                    fx: [0.; 3],
+                    chain: [EqEffect::None; 6],
+                    chain_len: 0,
+                    fxs: [[0.; 3]; 6],
                 });
             }
             if n == 30000 {
