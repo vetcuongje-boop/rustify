@@ -1109,7 +1109,7 @@ pub fn hide_keyboard_key(ui: &mut Ui, key: impl Hash, a: Rect, focused: bool, cl
     // plain early return loses the tap. Latch last frame's focus by
     // id and also answer a raw tap inside the rect, so the button
     // works whichever widget wins the hit test.
-    let id = ui.make_id(key);
+    let id = ui.make_id(&key);
     let was: bool = ui.ctx.get(id);
     if !focused && !was {
         return false;

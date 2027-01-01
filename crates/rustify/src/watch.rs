@@ -6,7 +6,7 @@ use super::*;
 
 impl Desk {
     /// One video as a search result: thumbnail, title, channel.
-    fn yt_row(&mut self, ui: &mut Ui, v: &YtVideo) {
+    pub fn yt_row(&mut self, ui: &mut Ui, v: &YtVideo) {
         let w = ui.available_width();
         let th = (w * 0.34).clamp(108., 176.);
         let a = row(ui, th * 9. / 16. + 14.);
@@ -30,7 +30,7 @@ impl Desk {
     }
 
     /// The YouTube block at the foot of the combined search page.
-    fn yt_section(&mut self, ui: &mut Ui) {
+    pub fn yt_section(&mut self, ui: &mut Ui) {
         if self.v.yt_query.is_empty() {
             return;
         }
@@ -46,7 +46,8 @@ impl Desk {
                 ui.available_width(),
                 1,
             );
-            ui.painter().text(ui.next_pos(), &l, muted_color());
+            let at = ui.next_pos();
+            ui.painter().text(at, &l, muted_color());
             ui.space(l.size.y);
             return;
         }
@@ -199,7 +200,8 @@ impl Desk {
         }
         ui.space(8.);
         let t = clamp(ui, &p.title, 17., Weight::Bold, w, 2);
-        ui.painter().text(ui.next_pos(), &t, text_color());
+        let at = ui.next_pos();
+        ui.painter().text(at, &t, text_color());
         ui.space(t.size.y + 6.);
         let meta = [p.channel.clone(), p.views.clone()]
             .into_iter()
@@ -207,11 +209,13 @@ impl Desk {
             .collect::<Vec<_>>()
             .join("  •  ");
         let m = clamp(ui, &meta, 13., Weight::Regular, w, 1);
-        ui.painter().text(ui.next_pos(), &m, muted_color());
+        let at = ui.next_pos();
+        ui.painter().text(at, &m, muted_color());
         ui.space(m.size.y + 14.);
         if p.mp4.is_empty() {
             let e = clamp(ui, tr("Couldn't load this video"), 14., Weight::Regular, w, 2);
-            ui.painter().text(ui.next_pos(), &e, muted_color());
+            let at = ui.next_pos();
+            ui.painter().text(at, &e, muted_color());
             ui.space(e.size.y + 14.);
         }
         if !p.related.is_empty() {

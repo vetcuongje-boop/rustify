@@ -361,6 +361,18 @@ fn build(r: &Route) -> Option<Page> {
             recent_artists: ARTISTS.iter().take(6).map(artist_card).collect(),
             ..Default::default()
         })),
+        Route::Video(id) => Some(Page::Video(VideoPage {
+            id: id.clone(),
+            title: "Fixture video".into(),
+            channel: "Lab".into(),
+            views: String::new(),
+            duration_ms: 180_000,
+            thumb: art("video"),
+            related: Vec::new(),
+            mp4: Arc::new(Vec::new()),
+            local_uri: String::new(),
+            error: String::new(),
+        })),
         Route::Files => None,
     }
 }

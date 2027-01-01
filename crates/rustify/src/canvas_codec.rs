@@ -464,8 +464,6 @@ mod tests {
 pub(crate) struct FrameSession {
     data: Arc<Vec<u8>>,
     track: VideoTrack,
-    sps: Vec<Vec<u8>>,
-    pps: Vec<Vec<u8>>,
     length_size: usize,
     decoder: OrderedDecoder<i64>,
     start: i64,
@@ -478,14 +476,12 @@ pub(crate) struct FrameSession {
 impl FrameSession {
     pub fn open(data: Arc<Vec<u8>>) -> Option<Self> {
         let track = video_track(&data)?;
-        let config = parse_avcc_config(&track.avcc).ok()?;
+        let length_size = parse_avcc_config(&track.avcc).ok()?.length_size;
         let mut s = Self {
             start: track.samples.first().map_or(0, |s| s.pts),
             data,
             track,
-            sps: config.sps_nals,
-            pps: config.pps_nals,
-            length_size: config.length_size,
+            length_size,
             decoder: OrderedDecoder::new(),
             sample: 0,
             current: None,
@@ -502,8 +498,10 @@ impl FrameSession {
         self.current = None;
         self.pending = None;
         self.done = false;
-        for nal in self.sps.iter().chain(self.pps.iter()) {
-            let _ = self.decoder.decode_nal_with_meta(nal, 0);
+        if let Ok(config) = parse_avcc_config(&self.track.avcc) {
+            for nal in config.sps_nals.iter().chain(config.pps_nals.iter()) {
+                let _ = self.decoder.decode_nal_with_meta(nal, 0);
+            }
         }
     }
 
