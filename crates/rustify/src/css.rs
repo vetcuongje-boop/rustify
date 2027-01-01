@@ -61,23 +61,23 @@ impl CustomTheme {
         let gray = |hex| Some(Color::hex(hex));
         let (green, clear) = (Some(Color::hex(0x1ed760)), Some(Color::TRANSPARENT));
         Self {
-            bg_top: gray(0),
-            bg_bottom: gray(0),
+            bg_top: gray(0x121212),
+            bg_bottom: gray(0x121212),
             bg_glow: clear,
             accent: green,
             text: gray(0xffffff),
             muted: gray(0xb3b3b3),
-            faint: gray(0x7c7c7c),
+            faint: gray(0x8a8a8a),
             ink: gray(0),
-            button_bg: gray(0x2a2a2a),
-            button_hover_bg: gray(0x3a3a3a),
+            button_bg: gray(0x2f2f2f),
+            button_hover_bg: gray(0x404040),
             button_border: clear,
             button_active_bg: gray(0xffffff),
             button_active_color: gray(0),
             play_bg: green,
             play_color: gray(0),
             icon_hover_bg: clear,
-            surface_bg: gray(0x1f1f1f),
+            surface_bg: gray(0x232323),
             surface_border: clear,
             ..Default::default()
         }

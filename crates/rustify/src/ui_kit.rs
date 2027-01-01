@@ -51,7 +51,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
+        Self { blur: 28., tint: 0.14, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
     }
 }
 impl Look {
@@ -68,7 +68,7 @@ impl Look {
         ctx.theme.thick.blur = self.blur;
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
-        ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
+        ctx.theme.flat = css::spotify().then_some(Color::hex(0x242424));
         ctx.theme.reduce_transparency = css::spotify();
         // iOS 26 and later draw their own liquid glass with a deeper curved
         // edge, colour separation at the rim and a longer wobble. The same
@@ -1101,11 +1101,28 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
 /// no Escape). `clear` shifts it left of the search clear button.
 /// Returns true when tapped.
 pub fn hide_keyboard_key(ui: &mut Ui, key: impl Hash, a: Rect, focused: bool, clear: bool) -> bool {
-    if !focused {
+    let shift = if clear { 36. } else { 0. };
+    let rect = sub(a, a.width() - 40. - shift, 3., 34., a.height() - 6.);
+    // The press that lands on this button can clear the field's focus
+    // before the frame draws (the button, not the field, is hovered),
+    // so the field then reports unfocused the whole tap long and a
+    // plain early return loses the tap. Latch last frame's focus by
+    // id and also answer a raw tap inside the rect, so the button
+    // works whichever widget wins the hit test.
+    let id = ui.make_id(key);
+    let was: bool = ui.ctx.get(id);
+    if !focused && !was {
         return false;
     }
-    let shift = if clear { 36. } else { 0. };
-    icon(ui, key, sub(a, a.width() - 40. - shift, 3., 34., a.height() - 6.), Icon::Keyboard, tr("Hide keyboard"), false)
+    let (pointer, pressed, released, down) = {
+        let i = &ui.ctx.input;
+        (i.pointer, i.pressed, i.released, i.down)
+    };
+    let raw = pointer.is_some_and(|p| rect.expand(6.).contains(p)) && (pressed || released);
+    let clicked = icon(ui, key, rect, Icon::Keyboard, tr("Hide keyboard"), false);
+    let hit_now = clicked || raw;
+    ui.ctx.set(id, !hit_now && (focused || (was && down)));
+    hit_now
 }
 
 /// A tooltip to the right of `a`. Above it would cover the neighbor in the rail.

@@ -15,10 +15,11 @@ const TABS: f32 = 52.;
 const SWIPE: f32 = 56.;
 
 /// Whether a window gets the layout of a phone: a narrow one has no room
-/// for anything next to its page. A phone turned sideways is wide, so it
-/// keeps the window layout, the way it always did.
+/// for anything next to its page, and a short one is a phone lying
+/// sideways — the standing phone's page turned, with its bars squeezed,
+/// instead of the wide window layout it used to fall into.
 pub fn fits(screen: Rect) -> bool {
-    (MOBILE || cfg!(feature = "lab")) && screen.width() < WIDEST
+    (MOBILE || cfg!(feature = "lab")) && (screen.width() < WIDEST || screen.height() < 540.)
 }
 
 impl Desk {

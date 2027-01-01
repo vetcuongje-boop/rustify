@@ -263,6 +263,13 @@ impl Keys {
                 let _: bool = msg_send![&*self.field, becomeFirstResponder];
             } else {
                 let _: bool = msg_send![&*self.field, resignFirstResponder];
+                // Belt and braces: ending editing on the superview puts
+                // the keyboard away even if bookkeeping lost track of
+                // which field is the responder.
+                let sup: Option<Retained<AnyObject>> = msg_send![&*self.field, superview];
+                if let Some(sup) = sup {
+                    let _: bool = msg_send![&*sup, endEditing: true];
+                }
             }
         }
     }

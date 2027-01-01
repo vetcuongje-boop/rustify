@@ -892,8 +892,11 @@ impl Desk {
         let gap = 4.;
         let mut p = ctx.background();
         if edge == 0 {
-            let max_h = (a.height() * 0.42).clamp(90., 260.);
-            let band = Rect { min: vec2(a.left(), a.bottom() - max_h * 1.25), max: a.max };
+            // The bars run the whole screen, top to bottom, on every
+            // phone from the first SE to the tallest Pro Max alike:
+            // the length is the safe height itself, never a fixed cap.
+            let max_h = (a.bottom() - safe.top()).max(60.);
+            let band = Rect { min: vec2(a.left(), safe.top()), max: a.max };
             p.gradient(band, 0., Color::black(0.), Color::black(0.14), vec2(0., 1.));
             let n = ((a.width() + gap) / (bw + gap)).floor().max(8.) as usize;
             let total = n as f32 * bw + (n as f32 - 1.) * gap;
@@ -944,7 +947,7 @@ impl Desk {
         } else {
             let left = edge == 1;
             let ex = if left { safe.left() } else { safe.right() };
-            let max_len = (a.width() * 0.55).clamp(120., 420.);
+            let max_len = a.width().max(60.);
             let span = safe.height();
             let n = (span / (bw + gap)).floor().max(8.) as usize;
             let total = n as f32 * bw + (n as f32 - 1.) * gap;
@@ -1033,7 +1036,18 @@ impl Desk {
         }
         let now = ui.ctx.time;
         let t = now as f32;
-        ui.ctx.request_repaint();
+        // Idle snow (nothing falling, bank melted away, nothing
+        // playing) only needs a slow simmer, not a full-rate repaint.
+        let idle = self.v.stage.snow.is_empty()
+            && self.v.stage.bank.iter().all(|h| *h <= 0.4)
+            && self.v.stage.piles.iter().all(|p| *p <= 0.05)
+            && !self.audio.is_playing();
+        if idle {
+            ui.ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        } else {
+            ui.ctx.request_repaint();
+        }
+        let floor = ui.ctx.safe.bottom();
         let mut p = ui.painter();
         // ---- snow physics ----
         let st = &mut self.v.stage;
@@ -1061,7 +1075,7 @@ impl Desk {
             }
             st.snow_started_at = now;
         }
-        st.spawn_acc += dt * 15.;
+        st.spawn_acc += dt * 5.;
         while st.spawn_acc >= 1. {
             st.spawn_acc -= 1.;
             if st.snow.len() >= 420 {
@@ -1120,18 +1134,18 @@ impl Desk {
             let bx = a.left() + bi as f32 * bin_w;
             let crest = Color::white(0.95).lerp(Color::hex(0xcfe4fa), 1. - (h / 26.).clamp(0., 1.));
             p.gradient(
-                Rect { min: vec2(bx, a.bottom() - h), max: vec2(bx + bin_w + 0.5, a.bottom()) },
+                Rect { min: vec2(bx, floor - h), max: vec2(bx + bin_w + 0.5, floor) },
                 0.,
                 crest,
                 Color::hex(0xbdd8f2).alpha(0.9),
                 vec2(0., 1.),
             );
             if h > 2. {
-                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h), vec2(bin_w * 1.15, 5.)), Corner::Capsule, Color::white(0.9));
+                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, floor - h), vec2(bin_w * 1.15, 5.)), Corner::Capsule, Color::white(0.9));
             }
             if bi % 7 == 3 {
                 let tw = (0.35 + 0.3 * (t * 2.6 + bi as f32 * 1.7).sin()).clamp(0.1, 0.7);
-                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, a.bottom() - h * 0.6), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
+                p.fill(Rect::from_center_size(vec2(bx + bin_w * 0.5, floor - h * 0.6), vec2(2., 2.)), Corner::Capsule, Color::white(tw));
             }
         }
         let mut i = 0;
@@ -1169,7 +1183,7 @@ impl Desk {
             }
             // Land on the snow bank along the bottom edge.
             let bin = (((x - a.left()) / bin_w) as usize).min(bins - 1);
-            if y + r >= a.bottom() - st.bank[bin] {
+            if y + r >= floor - st.bank[bin] {
                 st.bank[bin] = (st.bank[bin] + r * 0.45).min(40.);
                 st.snow.swap_remove(i);
                 continue;
