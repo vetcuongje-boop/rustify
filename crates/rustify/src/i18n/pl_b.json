@@ -775,5 +775,6 @@
   "Interface reloaded": "Interfejs odświeżony",
   "Ready in {time}": "Gotowe w {time}",
   "opened in {time}": "otwarto w {time}",
-  "App icon changed": "Zmieniono ikonę aplikacji"
+  "App icon changed": "Zmieniono ikonę aplikacji",
+  "Idle tab disc": "Dysk kart w spoczynku"
 }

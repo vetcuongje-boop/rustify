@@ -775,5 +775,6 @@
   "Interface reloaded": "Đã nạp lại giao diện",
   "Ready in {time}": "Sẵn sàng trong {time}",
   "opened in {time}": "mở trong {time}",
-  "App icon changed": "Đã đổi biểu tượng ứng dụng"
+  "App icon changed": "Đã đổi biểu tượng ứng dụng",
+  "Idle tab disc": "Đĩa tròn thanh tab khi chờ"
 }

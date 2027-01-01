@@ -775,5 +775,6 @@
   "Interface reloaded": "Interfaz recargada",
   "Ready in {time}": "Listo en {time}",
   "opened in {time}": "abierto en {time}",
-  "App icon changed": "Icono de la app cambiado"
+  "App icon changed": "Icono de la app cambiado",
+  "Idle tab disc": "Disco de pestañas en reposo"
 }

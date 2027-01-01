@@ -566,6 +566,9 @@ pub struct Extras {
     /// App-icon colour theme (see `ICON_THEMES`); 0 is the gray look.
     #[serde(default)]
     pub icon_theme: u8,
+    /// The phone tab pill never melts into its idle disc.
+    #[serde(default)]
+    pub tab_disc_off: bool,
     /// The zoom steps have been migrated to the 50%..90% scale once.
     #[serde(default)]
     pub zoom_v2: bool,
@@ -915,6 +918,7 @@ pub struct View {
     pub tab_lens_v: f32,
     pub tab_touch_at: f64,
     pub tab_shrink: f32,
+    pub tab_want: bool,
     /// Music drop-folder watch: last check, last signature, and
     /// whether the running scan stays quiet (no toast).
     pub music_at: f64,

@@ -457,7 +457,12 @@ impl Desk {
         let bar = rect(page.center().x - bar_w * 0.5, s.bottom() - gap - bar_h, bar_w, bar_h);
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if finder { field } else { Rect::default() }];
         let pill_want = MOBILE && !self.v.expanded && ctx.screen.bottom() - s.bottom() <= 120.;
-        let under_bar = bar_h + gap + 20. + if pill_want { 58. + 12. } else { 0. };
+        let mut under_bar = bar_h + gap + 20. + if pill_want { 58. + 12. } else { 0. };
+        // A little extra room on a phone, so the last rows can be
+        // pulled clear of the floating bars.
+        if MOBILE {
+            under_bar += 36.;
+        }
         self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, under_bar), (28., 72.), lang_alpha, lang_slide);
         self.v.page_targets = self.v.right_targets.len();
         if expand < 0.999 {
@@ -564,7 +569,7 @@ impl Desk {
         let layer = ctx.layer(r.id, Order::Bar);
         let mut ui = Ui::new(ctx, layer, r.id, a);
         let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
-        let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., a.height() - 2. * self.look.radius));
+        let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., (a.height() - 2. * self.look.radius).min(2. * self.look.radius + 150.)));
         ui.painter().fill(line, Corner::Capsule, Color::white(0.10 + 0.22 * t));
         // A grip with three dots, so the edge reads as draggable at a glance.
         let grip = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(9., 46.));

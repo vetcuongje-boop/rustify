@@ -1220,6 +1220,10 @@ impl Desk {
             self.set_skin(ui.ctx, skin)
         }
         self.app_icon_row(ui);
+        if MOBILE && self.setting_switch(ui, tr("Idle tab disc"), !self.extra.tab_disc_off) {
+            self.extra.tab_disc_off = !self.extra.tab_disc_off;
+            self.save();
+        }
         self.zoom_level(ui);
         if !css::spotify() && self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
             self.extra.plain ^= true;

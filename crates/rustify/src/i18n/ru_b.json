@@ -775,5 +775,6 @@
   "Interface reloaded": "Интерфейс перезагружен",
   "Ready in {time}": "Готово за {time}",
   "opened in {time}": "открыто за {time}",
-  "App icon changed": "Значок приложения изменён"
+  "App icon changed": "Значок приложения изменён",
+  "Idle tab disc": "Диск вкладок в покое"
 }

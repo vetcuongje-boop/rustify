@@ -303,7 +303,11 @@ impl Desk {
         // Slides away under the keyboard and the big player instead
         // of vanishing in one frame.
         let id = Id::new("tab-pill");
-        let want = ctx.screen.bottom() - s.bottom() <= 120. && !self.v.expanded;
+        // Hysteresis: a settling keyboard inset must not flip the
+        // pill up and down around one threshold.
+        let kb = ctx.screen.bottom() - s.bottom();
+        self.v.tab_want = if self.v.tab_want { kb <= 170. } else { kb <= 110. } && !self.v.expanded;
+        let want = self.v.tab_want;
         let vis = ctx.animate_bool(id.with("show"), want, Tuning::SMOOTH);
         if vis < 0.01 && !want {
             return;
@@ -330,7 +334,7 @@ impl Desk {
         }
         // After ten untouched seconds the pill melts into a disc in
         // the same corner; any touch grows it back.
-        let idle = want && !r.held && now - self.v.tab_touch_at > 10.;
+        let idle = want && !self.extra.tab_disc_off && !r.held && now - self.v.tab_touch_at > 10.;
         let shrink_to = if idle { 1. } else { 0. };
         self.v.tab_shrink += (shrink_to - self.v.tab_shrink) * (1. - (-dt * 7.).exp());
         let e = self.v.tab_shrink;
