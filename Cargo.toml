@@ -8,8 +8,12 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 # Symbol tables are the fattest part of a Rust binary and the sideload
-# never reads them; strip them out of the shipped executable.
+# never reads them; strip them out of the shipped executable. (The
+# Linux iOS build overrides this with its own linker flags.)
 strip = "symbols"
+# Code size over the last few percent of speed: the audio paths have
+# headroom to spare, and a sideloaded IPA is felt in megabytes.
+opt-level = "s"
 
 [workspace]
 resolver = "2"
