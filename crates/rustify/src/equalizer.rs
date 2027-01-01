@@ -655,7 +655,9 @@ impl Desk {
         let mut held = false;
         for k in 0..3 {
             let (label, min, max, dflt) = fx.knobs()[k];
-            let cx = 64. + k as f32 * 104.;
+            let avail = ui.available_width();
+            let pitch = ((avail - 80.) * 0.5).clamp(62., 104.);
+            let cx = avail * 0.5 - pitch + k as f32 * pitch - 16.;
             let id = ui.make_id(("eq-knob", idx, k));
             let hit = Rect::from_center_size(vec2(cx + 16., ky + 21.), vec2(72., 84.));
             let r = ui.interact(id, hit, Sense::Drag);

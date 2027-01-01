@@ -84,15 +84,19 @@ pub(crate) fn reset_keyboard_height() {
 /// The alternate app icon by name, or the primary one for `None`
 /// (iOS only; a name missing from the bundle simply does nothing).
 pub(crate) fn set_app_icon(name: Option<&str>) {
+    use block2::RcBlock;
     unsafe {
         let app: Retained<AnyObject> = msg_send![class!(UIApplication), sharedApplication];
+        // A nil completion handler silently drops the swap on
+        // recent iOS; hand over a real (empty) block.
+        let handler = RcBlock::new(|_: *mut AnyObject| {});
         match name {
             Some(name) => {
                 let icon = NSString::from_str(name);
-                let () = msg_send![&*app, setAlternateIconName: &*icon, completionHandler: std::ptr::null::<AnyObject>()];
+                let () = msg_send![&*app, setAlternateIconName: &*icon, completionHandler: &*handler];
             }
             None => {
-                let () = msg_send![&*app, setAlternateIconName: std::ptr::null::<NSString>(), completionHandler: std::ptr::null::<AnyObject>()];
+                let () = msg_send![&*app, setAlternateIconName: std::ptr::null::<NSString>(), completionHandler: &*handler];
             }
         }
     }

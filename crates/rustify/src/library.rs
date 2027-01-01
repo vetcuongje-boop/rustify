@@ -480,6 +480,17 @@ impl Desk {
                     }
                 }
             });
+            // After a turn the old offset may point past the new
+            // end of the list; pull it back so rows cannot stack
+            // over the header.
+            {
+                let rows = items.len().div_ceil(cols) as f32 * h;
+                let at = scroll_offset(ui, "items").y;
+                let mo = (rows - a.height()).max(0.);
+                if at > mo {
+                    scroll_to(ui, "items", vec2(0., mo));
+                }
+            }
             if let Some(y) = moved {
                 let at = scroll_offset(ui, "items").y;
                 let lo = (y + h * 2. - a.height()).max(0.).min(y);

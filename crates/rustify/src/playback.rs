@@ -509,6 +509,30 @@ impl Desk {
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
         self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
     }
+    /// The player bar melted into a disc: the cover, turning arcs
+    /// and the play state. Touch it and the bar grows back.
+    pub fn player_disc(&mut self, ui: &mut Ui, a: Rect) {
+        if css::spotify() {
+            ui.painter().fill(a, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
+            ui.painter().stroke(a, Corner::Capsule, 1., Color::white(0.10));
+        } else {
+            let mut g = Glass::new(a, Corner::Capsule, ui.ctx.theme.thick);
+            let _ = ui.ctx.prepare_glass(ui.make_id("player-disc-glass"), &mut g, true);
+            ui.painter().glass(&g);
+        }
+        if let Some(t) = self.audio.now_playing.clone() {
+            self.cover(ui, a.shrink(2.), &t.art, true, Icon::Music);
+        }
+        let c = a.center();
+        let a0 = ui.ctx.time as f32 * 0.9;
+        let mut p = ui.painter();
+        for i in 0..3 {
+            let start = a0 + i as f32 * std::f32::consts::TAU / 3.;
+            p.arc(c, a.width() * 0.36, 2.6, start, 1.45, Color::white(0.55), Color::white(0.12));
+        }
+        p.fill(Rect::from_center_size(c, vec2(24., 24.)), Corner::Capsule, Color::black(0.5));
+        p.icon(c, 13., if self.audio.is_playing() { Icon::Pause } else { Icon::Play }, Color::WHITE);
+    }
     /// Title over artists for the current track. Without one it offers Liked Songs.
     pub fn track_line(&mut self, ui: &mut Ui, a: Rect, size: f32) {
         self.track_line_with(ui, a, size, None, false)

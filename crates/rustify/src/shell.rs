@@ -414,7 +414,7 @@ impl Desk {
         let lang_slide = lang_ease.map_or(0., |e| 8. * (1. - e));
 
         let h = s.bottom() - top - gap;
-        let w = lerp(self.library_width(room), RAIL, fold);
+        let w = if self.v.rail_disc { 0. } else { lerp(self.library_width(room), RAIL, fold) };
         // On a phone the floating tab pill owns the bottom strip, so
         // the side panels end above it instead of sliding underneath.
         let pill_zone = if MOBILE {
@@ -428,7 +428,9 @@ impl Desk {
         let area = Rect { min: vec2(shelf.right() + gap, s.top()), max: vec2(inspector.left() - gap, s.bottom()) };
         let page = area.shrink2(vec2(GUTTER, 0.));
 
-        if away < 0.999 {
+        if self.v.rail_disc && away < 0.999 {
+            self.rail_disc_ui(ctx);
+        } else if away < 0.999 {
             Panel::new("library", shelf).padding(0.).corner(t.radius).show(ctx, |ui| {
                 ui.clip = ui.clip.intersect(shelf);
                 let opacity = ui.opacity;
@@ -455,6 +457,16 @@ impl Desk {
         let bar_h = if small { 104. } else { 76. };
         let bar_w = page.width().min(PLAYER);
         let bar = rect(page.center().x - bar_w * 0.5, s.bottom() - gap - bar_h, bar_w, bar_h);
+        if ctx.input.down {
+            if let Some(p) = ctx.input.pointer {
+                if bar.contains(p) {
+                    self.v.bar_touch_at = ctx.time;
+                }
+                if shelf.contains(p) {
+                    self.v.rail_touch_at = ctx.time;
+                }
+            }
+        }
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if finder { field } else { Rect::default() }];
         let pill_want = MOBILE && !self.v.expanded && ctx.screen.bottom() - s.bottom() <= 120.;
         let mut under_bar = bar_h + gap + 20. + if pill_want { 58. + 12. } else { 0. };
@@ -466,15 +478,37 @@ impl Desk {
         self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, under_bar), (28., 72.), lang_alpha, lang_slide);
         self.v.page_targets = self.v.right_targets.len();
         if expand < 0.999 {
-            // Denser than other glass: bright covers scroll right below the times.
-            let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
-            let corner = if small { t.radius } else { bar_h * 0.5 };
-            Panel::new("player", bar).padding(0.).corner(corner).material(dense).presence(1. - expand).show(ctx, |ui| {
-                let opacity = ui.opacity;
-                ui.opacity = opacity * lang_alpha;
-                self.player_bar(ui, bar, small);
-                ui.opacity = opacity;
-            });
+            // Left alone for ten seconds on a phone, the player bar
+            // melts into a disc in its right corner, like the pill.
+            let shrink_to = if MOBILE && !self.extra.tab_disc_off && !self.v.expanded && ctx.time - self.v.bar_touch_at > 10. { 1. } else { 0. };
+            self.v.bar_shrink += (shrink_to - self.v.bar_shrink) * (1. - (-ctx.dt * 7.).exp());
+            if (shrink_to - self.v.bar_shrink).abs() > 0.002 || self.v.bar_shrink > 0.98 {
+                ctx.request_repaint();
+            }
+            if self.v.bar_shrink > 0.03 {
+                let dside = 40. + 18. * self.v.bar_shrink;
+                let drect = Rect::from_center_size(vec2(bar.right() - 41., bar.center().y), vec2(dside, dside));
+                let id = Id::new("player-disc");
+                let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+                let mut ui = Ui::new(ctx, layer, id, drect);
+                ui.opacity = (1. - expand) * lang_alpha * self.v.bar_shrink;
+                let r = ui.interact(id, drect, Sense::Drag);
+                if r.pressed || r.held {
+                    self.v.bar_touch_at = ctx.time;
+                }
+                self.player_disc(&mut ui, drect);
+            }
+            if self.v.bar_shrink < 0.97 {
+                // Denser than other glass: bright covers scroll right below the times.
+                let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
+                let corner = if small { t.radius } else { bar_h * 0.5 };
+                Panel::new("player", bar).padding(0.).corner(corner).material(dense).presence((1. - expand) * (1. - self.v.bar_shrink)).show(ctx, |ui| {
+                    let opacity = ui.opacity;
+                    ui.opacity = opacity * lang_alpha;
+                    self.player_bar(ui, bar, small);
+                    ui.opacity = opacity;
+                });
+            }
         }
         if expand > 0.001 {
             self.stage(ctx, Rect { min: vec2(page.left(), top), max: vec2(page.right(), s.bottom() - gap) }, expand)
@@ -495,6 +529,10 @@ impl Desk {
     /// side panel is open. Returns its edge, unless that is stuck, and the room there is for it.
     pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side_open: bool) -> (Option<Response>, f32) {
         let room = most - if side_open { self.look.side + self.look.gap } else { 0. };
+        if self.v.rail_disc {
+            self.v.library_edge = Rect::default();
+            return (None, room);
+        }
         // A phone shelf may open narrower than a window's: the page
         // simply gives up the room, and the edge stays draggable.
         let shelf_min = if MOBILE { 190. } else { SHELF_MIN };
@@ -506,6 +544,13 @@ impl Desk {
         self.v.library_open &= self.v.library_narrow;
         let edge = (fits && !self.v.fullscreen).then(|| self.pull_library(ctx, room));
         self.v.rail = !fits || if self.v.library_narrow { !self.v.library_open } else { self.extra.compact };
+        // A folded shelf left alone melts into a disc on the edge.
+        if MOBILE && !self.extra.tab_disc_off && self.v.rail && ctx.time - self.v.rail_touch_at > 10. {
+            self.v.rail_disc = true;
+            if self.v.rail_disc_y == 0. {
+                self.v.rail_disc_y = ctx.screen.center().y;
+            }
+        }
         (edge, room)
     }
     /// Width of the library when it is open.
@@ -526,11 +571,27 @@ impl Desk {
         let mut unfold = false;
         let mut to = ctx.take_access_number(id).map(|w| w as f32);
         if r.pressed {
-            self.v.library_pull = now
-        } else if r.held && r.delta.x != 0. {
-            self.v.library_pull += r.delta.x;
-            ctx.request_full_redraw();
-            to = Some(self.v.library_pull)
+            self.v.library_pull = now;
+            self.v.rail_pull_y = 0.;
+            if let Some(p) = r.pointer {
+                self.v.rail_pointer_y = p.y;
+            }
+        } else if r.held {
+            self.v.rail_touch_at = ctx.time;
+            self.v.rail_pull_y += r.delta.y;
+            if let Some(p) = r.pointer {
+                self.v.rail_pointer_y = p.y;
+            }
+            if r.delta.x != 0. {
+                self.v.library_pull += r.delta.x;
+                ctx.request_full_redraw();
+                to = Some(self.v.library_pull)
+            }
+        } else if r.released && self.v.rail_pull_y.abs() > 70. {
+            // A vertical fling on the edge parks the shelf as a disc.
+            self.v.rail_disc = true;
+            self.v.rail_disc_y = self.v.rail_pointer_y;
+            ctx.request_repaint();
         } else if r.released && folded {
             unfold = (self.v.library_pull - RAIL).abs() < 4.
         }
@@ -558,6 +619,54 @@ impl Desk {
             ctx.cursor = rust_glass::context::Cursor::ResizeHorizontal
         }
         r
+    }
+    /// The folded library melted into a disc at the left edge: tap
+    /// it (or fling it right) and the shelf comes back; drag it up
+    /// or down to park it where wanted.
+    fn rail_disc_ui(&mut self, ctx: &mut Context) {
+        ctx.request_repaint();
+        let s = ctx.safe;
+        let cy = self.v.rail_disc_y.clamp(s.top() + 44., s.bottom() - 44.);
+        let a = Rect::from_center_size(vec2(s.left() + self.look.gap + 29., cy), vec2(58., 58.));
+        let id = Id::new("rail-disc");
+        let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+        let mut ui = Ui::new(ctx, layer, id, a);
+        let r = ui.interact(id, a, Sense::Drag);
+        if r.pressed {
+            if let Some(p) = r.pointer {
+                self.v.rail_drag_y0 = p.y;
+                self.v.rail_drag_x0 = p.x;
+            }
+            self.v.rail_touch_at = ctx.time;
+        }
+        if r.held {
+            self.v.rail_touch_at = ctx.time;
+            if let Some(p) = r.pointer {
+                self.v.rail_disc_y = p.y;
+            }
+        }
+        if r.released {
+            let dx = r.pointer.map_or(0., |p| p.x - self.v.rail_drag_x0);
+            let dy = r.pointer.map_or(0., |p| p.y - self.v.rail_drag_y0);
+            if dx > 46. || (dx.abs() < 10. && dy.abs() < 10.) {
+                self.v.rail_disc = false;
+            }
+        }
+        if css::spotify() {
+            ui.painter().fill(a, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
+            ui.painter().stroke(a, Corner::Capsule, 1., Color::white(0.10));
+        } else {
+            let mut g = Glass::new(a, Corner::Capsule, ui.ctx.theme.thick);
+            let _ = ui.ctx.prepare_glass(id.with("glass"), &mut g, true);
+            ui.painter().glass(&g);
+        }
+        let c = a.center();
+        let a0 = ctx.time as f32 * 0.9;
+        for i in 0..3 {
+            let start = a0 + i as f32 * std::f32::consts::TAU / 3.;
+            ui.painter().arc(c, 19., 2.6, start, 1.45, Color::white(0.55), Color::white(0.12));
+        }
+        ui.painter().icon(c, 20., Icon::Library, text_color());
     }
     /// The gap between the library and the page. It shows a line while it can be dragged.
     pub fn library_edge(&mut self, ctx: &mut Context, shelf: Rect, r: Option<Response>, room: f32) {
@@ -991,13 +1100,10 @@ impl Desk {
     /// The listener's picture, which opens the settings.
     pub fn me(&mut self, ui: &mut Ui, a: Rect) {
         let (r, h) = hit(ui, "me", a, tr("Profile and settings"));
-        let art = match self.pages.get(&Route::Profile).map(AsRef::as_ref) {
-            Some(Page::Profile(p)) => p.avatar.clone(),
-            _ => ImageSet::default(),
-        };
-        self.cover(ui, a, &art, true, Icon::User);
         let on = self.route == Route::Settings;
-        ui.painter().stroke(a.expand(2.), Corner::Capsule, 1.5, Color::white(h * 0.8).lerp(accent_color(), on as u8 as f32));
+        ui.painter().fill(a, Corner::Capsule, Color::white(0.07 + 0.10 * h).lerp(accent_color().fade(0.20), on as u8 as f32));
+        ui.painter().icon(a.center(), 19., Icon::Gear, if on { accent_color() } else { muted_color().lerp(WHITE, h) });
+        ui.painter().stroke(a.expand(2.), Corner::Capsule, 1.5, Color::white(h * 0.6));
         if r.hovered && self.v.rail {
             beside(ui, r.id, a, tr("Profile and settings"))
         } else if r.hovered {

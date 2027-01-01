@@ -919,6 +919,17 @@ pub struct View {
     pub tab_touch_at: f64,
     pub tab_shrink: f32,
     pub tab_want: bool,
+    /// Idle-disc state of the player bar and the library shelf:
+    /// last touches, melt amounts, and the shelf disc's parking spot.
+    pub bar_touch_at: f64,
+    pub bar_shrink: f32,
+    pub rail_disc: bool,
+    pub rail_disc_y: f32,
+    pub rail_touch_at: f64,
+    pub rail_pull_y: f32,
+    pub rail_pointer_y: f32,
+    pub rail_drag_y0: f32,
+    pub rail_drag_x0: f32,
     /// Music drop-folder watch: last check, last signature, and
     /// whether the running scan stays quiet (no toast).
     pub music_at: f64,

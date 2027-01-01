@@ -32,3 +32,4 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
+block2 = "0.6"
