@@ -6,7 +6,7 @@ pub const MUTED: Color = Color::hex(0xb9b9b9);
 pub const FAINT: Color = Color::hex(0x989898);
 pub const ACCENT: Color = Color::hex(0xd6d6d6);
 pub const INK: Color = Color::hex(0x141414);
-pub const PINK: Color = Color::hex(0xd9d9d9);
+pub const PINK: Color = Color::hex(0xe91429);
 pub const SPOTIFY_GREEN: Color = Color::hex(0xbdbdbd);
 /// App-icon themes: (accent hex, pure-black OLED surfaces, alternate
 /// icon name). Index 0 is the plain gray look; the whole accent
