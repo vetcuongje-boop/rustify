@@ -128,13 +128,17 @@ fn parse_track(data: &[u8], start: usize, end: usize) -> Option<VideoTrack> {
             let entry_payload = entry_at + 8;
             let entry_end = entry_at + size;
             if size >= 86 {
-                // The compressor name (1 length byte + 31 padded), depth
-                // and pre_defined sit between the fixed 78-byte header
-                // and the child boxes, so avcC normally begins at +114.
-                let found = child(data, entry_payload + 114, entry_end, b"avcC").or_else(|| {
-                    // Fallback for muxers with a shorter name field: the
-                    // first well-formed avcC box header in the entry.
-                    let mut at = entry_payload + 86;
+                // The compressor name (1 length byte + up to 31 padded),
+                // depth and pre_defined sit between the fixed header and
+                // the child boxes: files from YouTube carry the full
+                // 32-byte name, so avcC begins at +114, while muxers with
+                // a short name put it right after the 78-byte header.
+                let found = child(data, entry_payload + 114, entry_end, b"avcC")
+                    .or_else(|| child(data, entry_payload + 78, entry_end, b"avcC"))
+                    .or_else(|| {
+                    // Last resort: the first well-formed avcC box header
+                    // in the entry.
+                    let mut at = entry_payload + 78;
                     while at + 8 <= entry_end {
                         if data.get(at + 4..at + 8) == Some(b"avcC") {
                             let bs = read_u32(data, at).unwrap_or(0) as usize;
