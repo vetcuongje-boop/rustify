@@ -224,10 +224,6 @@ impl Desk {
             extra.search_history_v2 = true;
         }
         extra.validate_eq();
-        if !extra.bounce_init {
-            extra.bounce = 1;
-            extra.bounce_init = true;
-        }
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();
@@ -369,6 +365,14 @@ impl Desk {
         d.v.transition_at = -1.;
         d.v.entered = -1.;
         d.jobs.history();
+        // The Music drop folder exists from the first launch and is
+        // scanned into the local registry like any chosen folder.
+        let _ = std::fs::create_dir_all(rustify_core::user_data::music_dir());
+        if !cfg!(test) {
+            d.v.music_seen = music_signature(&rustify_core::user_data::music_dir());
+            d.v.music_quiet = true;
+            d.scan();
+        }
         // On iOS the downloaded package is handed to the installer app, so
         // the check runs there too; elsewhere it replaces the program itself.
         if !MOBILE || cfg!(target_os = "ios") {
@@ -1302,7 +1306,28 @@ impl Desk {
     pub fn scan(&mut self) {
         if !self.v.scanning {
             self.v.scanning = true;
-            self.jobs.scan(self.prefs.local_folders.clone())
+            let mut dirs = self.prefs.local_folders.clone();
+            dirs.push(
+                rustify_core::user_data::music_dir()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            self.jobs.scan(dirs)
+        }
+    }
+    /// Watches the Music drop folder every couple of seconds; when
+    /// its signature changes (files added, removed, replaced) the
+    /// local registry rescans quietly, no toast.
+    pub fn music_poll(&mut self, ctx: &Context) {
+        if ctx.time - self.v.music_at < 2. {
+            return;
+        }
+        self.v.music_at = ctx.time;
+        let sig = music_signature(&rustify_core::user_data::music_dir());
+        if sig != self.v.music_seen {
+            self.v.music_seen = sig;
+            self.v.music_quiet = true;
+            self.scan();
         }
     }
     pub fn add_folder(&mut self, path: String) {
@@ -1908,7 +1933,9 @@ impl Desk {
                         self.scan()
                     } else if ok {
                         self.reload(Route::Files);
-                        ctx.toast(Some(Icon::Check), tr("Local files updated"))
+                        if !std::mem::take(&mut self.v.music_quiet) {
+                            ctx.toast(Some(Icon::Check), tr("Local files updated"))
+                        }
                     } else {
                         ctx.toast(
                             Some(Icon::Warning),
@@ -2168,4 +2195,32 @@ mod tests {
             ]
         );
     }
+}
+
+
+/// A cheap signature of a folder tree: file count folded with the
+/// newest modification time, enough to notice drops and removals.
+fn music_signature(dir: &std::path::Path) -> u64 {
+    let (mut count, mut latest) = (0u64, 0u64);
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                count += 1;
+                if let Ok(m) = e.metadata() {
+                    if let Ok(t) = m.modified() {
+                        let secs = t
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs());
+                        latest = latest.max(secs);
+                    }
+                }
+            }
+        }
+    }
+    count.wrapping_mul(1_000_003) ^ latest
 }

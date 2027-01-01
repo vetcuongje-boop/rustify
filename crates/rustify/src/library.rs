@@ -1208,6 +1208,37 @@ impl Desk {
             self.extra.plain ^= true;
             self.save()
         }
+        let b = self.setting(ui, tr("Glass transparency"));
+        let mut glass = match self.extra.glass_tint {
+            Some(v) if v < 0.04 => 0,
+            Some(v) if v < 0.11 => 1,
+            Some(v) if v < 0.2 => 2,
+            Some(v) if v < 0.36 => 3,
+            Some(_) => 4,
+            None => 2,
+        };
+        let glass_labels = [
+            tr("Crystal"),
+            tr("Light"),
+            tr("Default"),
+            tr("Milky"),
+            tr("Frosted"),
+        ];
+        if ui
+            .in_rect("glass-tint", b, |ui| {
+                ui.add(Segmented::new(&mut glass, &glass_labels).width(b.width()))
+            })
+            .changed()
+        {
+            self.extra.glass_tint = match glass {
+                0 => Some(0.),
+                1 => Some(0.08),
+                3 => Some(0.28),
+                4 => Some(0.45),
+                _ => None,
+            };
+            self.save();
+        }
         let b = self.setting(ui, tr("Artwork quality"));
         let mut quality = self.extra.artwork as usize;
         let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));

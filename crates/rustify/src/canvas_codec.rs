@@ -128,7 +128,25 @@ fn parse_track(data: &[u8], start: usize, end: usize) -> Option<VideoTrack> {
             let entry_payload = entry_at + 8;
             let entry_end = entry_at + size;
             if size >= 86 {
-                if let Some(config) = child(data, entry_payload + 78, entry_end, b"avcC") {
+                // The compressor name (1 length byte + 31 padded), depth
+                // and pre_defined sit between the fixed 78-byte header
+                // and the child boxes, so avcC normally begins at +114.
+                let found = child(data, entry_payload + 114, entry_end, b"avcC").or_else(|| {
+                    // Fallback for muxers with a shorter name field: the
+                    // first well-formed avcC box header in the entry.
+                    let mut at = entry_payload + 86;
+                    while at + 8 <= entry_end {
+                        if data.get(at + 4..at + 8) == Some(b"avcC") {
+                            let bs = read_u32(data, at).unwrap_or(0) as usize;
+                            if bs >= 15 && at + bs <= entry_end {
+                                return child(data, at, entry_end, b"avcC");
+                            }
+                        }
+                        at += 1;
+                    }
+                    None
+                });
+                if let Some(config) = found {
                     avcc = Some(data[config.payload..config.end].to_vec());
                     break;
                 }

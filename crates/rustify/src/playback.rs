@@ -179,6 +179,9 @@ pub struct WatchVideo {
     shown_ms: u64,
 }
 impl WatchVideo {
+    pub fn has_picture(&self) -> bool {
+        self.tex.is_some()
+    }
     /// Draws the frame showing at `position_ms` inside `a`.
     pub fn draw(&mut self, ui: &mut Ui, a: Rect, page: &VideoPage, position_ms: u64) {
         if self.id != page.id {
@@ -309,7 +312,6 @@ impl Desk {
         let mut pos = displayed_progress(self.audio.position_ms, duration, self.v.seek);
         let pad = if duration >= 3600000 { 62. } else { 46. };
         let b = sub(a, pad, 0., a.width() - 2. * pad, 32.);
-        self.v.stage.surfaces.push((40, b));
         let r = ui.in_rect("seek", b, |ui| {
             ui.add(
                 Slider::new(&mut pos, 0.0..=1.0)
@@ -644,14 +646,9 @@ impl Desk {
     /// Shuffle, previous, play, next, repeat around `mid`. `k` scales the buttons.
     pub fn transport(&mut self, ui: &mut Ui, mid: Vec2, k: f32) {
         let a = self.audio.clone();
-        // Transport buttons dance around their spots with the beat:
-        // a small circular swirl per button, and a spot for snow to
-        // settle on, whether this is the big player or the mini bar.
-        let beat = self.bounce_amount(ui.ctx);
-        let t_now = ui.ctx.time as f32;
-        let swirl = |i: f32| vec2((t_now * 5.3 + i * 2.1).sin(), (t_now * 4.6 + i * 1.7).cos()) * beat * 3.2;
+        // The buttons sit still now — no bounce, no swirl.
+        let swirl = |_i: f32| Vec2::ZERO;
         let play_rect = Rect::from_center_size(mid + swirl(0.), Vec2::splat(44. * k));
-        self.v.stage.surfaces.push((30, play_rect));
         if play_in(ui, "play", play_rect, a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
             self.toggle()
         }
@@ -678,9 +675,7 @@ impl Desk {
             };
             let rect = Rect::from_center_size(mid + vec2(dx * k, 0.) + swirl(n as f32 + 1.), Vec2::splat(38. * k));
             if shown {
-                let sid = match dx as i32 { -104 => 31, -54 => 32, 54 => 33, _ => 34 };
-                self.v.stage.surfaces.push((sid, rect));
-            }
+                }
             if shown && icon(ui, dx as i32, rect, drawn, label, on) {
                 match i {
                     Icon::Shuffle => self.toggle_shuffle_active(),

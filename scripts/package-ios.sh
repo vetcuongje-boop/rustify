@@ -67,6 +67,10 @@ cat > "$APP/Info.plist" <<PLIST
     </array>
     <key>CFBundleDisplayName</key>
     <string>Rustify</string>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
     <key>CFBundleExecutable</key>
     <string>Rustify</string>
     <key>CFBundleIdentifier</key>

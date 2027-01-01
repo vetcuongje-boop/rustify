@@ -7,6 +7,9 @@
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+# Symbol tables are the fattest part of a Rust binary and the sideload
+# never reads them; strip them out of the shipped executable.
+strip = "symbols"
 
 [workspace]
 resolver = "2"

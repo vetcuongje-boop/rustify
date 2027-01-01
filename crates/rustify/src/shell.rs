@@ -338,12 +338,12 @@ impl Desk {
     }
 
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
-        // Snow surfaces are rebuilt by every layout each frame.
-        self.v.stage.surfaces.clear();
+        self.music_poll(ctx);
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
         css::set_skin(self.extra.skin.unwrap_or_default());
+        self.look.tint = self.extra.glass_tint.unwrap_or(0.14);
         self.look.apply(ctx);
         css::apply_to_context(ctx, ACCENT);
         self.v.phone = phone::fits(ctx.screen);
@@ -362,22 +362,16 @@ impl Desk {
             } else {
                 self.backdrop(ctx, g)
             }
-            self.wave_back(ctx);
             self.phone_layout(ctx)
         } else if css::spotify() {
             let all = ctx.screen;
             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
-            self.wave_back(ctx);
-            self.spotify_layout(ctx)
+            self.spotify_layout(ctx);
+            self.mobile_tabs(ctx)
         } else {
             self.backdrop(ctx, g);
-            self.wave_back(ctx);
-            self.layout(ctx)
-        }
-        {
-            let id = Id::new("atmosphere");
-            let (layer, all) = (ctx.layer(id, Order::Window), ctx.screen);
-            self.atmosphere(&mut Ui::new(ctx, layer, id, all));
+            self.layout(ctx);
+            self.mobile_tabs(ctx)
         }
         self.overlays(ctx, show_news);
         self.splash(ctx);

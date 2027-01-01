@@ -608,6 +608,8 @@ impl<A: App> Host<A> {
     }
 
     fn hide(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "ios")]
+        crate::ios::reset_keyboard_height();
         if !hides_by_closing(el) {
             if let Some(l) = &self.live {
                 l.window.set_visible(false);

@@ -35,7 +35,7 @@ impl Desk {
         if upper == "FACEBOOK" {
             let mut p = ui.painter();
             p.fill(a.shrink(1.), Corner::Capsule, c);
-            p.icon(a.center(), size, Icon::Facebook, Color::hex(0x08070c));
+            p.icon(a.center(), size, Icon::Facebook, Color::hex(0x080808));
             return;
         }
         let icon = match upper.as_str() {
@@ -374,8 +374,8 @@ impl Desk {
                 ui.painter().gradient(
                     full,
                     30.,
-                    Color::hex(0x17161e).fade(0.78),
-                    Color::hex(0x050507).fade(0.86),
+                    Color::hex(0x171717).fade(0.78),
+                    Color::hex(0x050505).fade(0.86),
                     vec2(0.18, 1.),
                 );
                 ui.painter().stroke(full, 30., 1., Color::white(0.14));

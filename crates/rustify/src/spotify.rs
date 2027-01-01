@@ -9,7 +9,7 @@ use rust_glass::{geometry::lerp, paint::Feather};
 use shell::{PAGE_MIN, RAIL, SLIDE};
 
 const TOP: f32 = 64.;
-const BAR: f32 = 80.;
+pub(crate) const BAR: f32 = 80.;
 /// From the edge of the page panel to what is on it.
 pub const SIDE: f32 = 24.;
 const PANEL: Color = Color::hex(0x121212);

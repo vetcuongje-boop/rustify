@@ -248,3 +248,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+
+/// The folder a listener drops music files into: `Documents/Rustify/Music`
+/// on handheld and desktop alike, which the iOS Files app shows as
+/// Rustify's folder when file sharing is on. Created on first launch
+/// and rescanned whenever its contents change.
+pub fn music_dir() -> PathBuf {
+    let docs = if cfg!(windows) {
+        std::env::var("USERPROFILE")
+    } else {
+        std::env::var("HOME")
+    };
+    match docs {
+        Ok(home) if !home.is_empty() => PathBuf::from(home)
+            .join("Documents")
+            .join("Rustify")
+            .join("Music"),
+        _ => data_dir().join("Music"),
+    }
+}

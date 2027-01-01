@@ -14,12 +14,12 @@ const TABS: f32 = 52.;
 /// How far from the left edge a finger has to come to go back.
 const SWIPE: f32 = 56.;
 
-/// Whether a window gets the layout of a phone: a narrow one has no room
-/// for anything next to its page, and a short one is a phone lying
-/// sideways — the standing phone's page turned, with its bars squeezed,
-/// instead of the wide window layout it used to fall into.
+/// Whether a window gets the layout of a phone. Real phones take the
+/// wide window layout in both orientations now, the way the turned
+/// phone always drew it; the one-column phone layout remains for the
+/// lab captures that walk it at phone sizes.
 pub fn fits(screen: Rect) -> bool {
-    (MOBILE || cfg!(feature = "lab")) && (screen.width() < WIDEST || screen.height() < 540.)
+    cfg!(feature = "lab") && (screen.width() < WIDEST || screen.height() < 540.)
 }
 
 impl Desk {
@@ -36,7 +36,7 @@ impl Desk {
         let pane = slide(ctx, "inspector", sheet);
         let expand = slide(ctx, "expand", self.v.expanded);
         // The keyboard takes half of the screen. The page needs the rest.
-        let typing = s.bottom() - safe.bottom() > 120.;
+        let typing = s.bottom() - safe.bottom() > 120. && (self.v.kb_up || ctx.ime_area.is_some());
 
         // A short screen is a phone lying sideways: the bars squeeze so
         // the page keeps the height it has, instead of losing a quarter
@@ -96,7 +96,8 @@ impl Desk {
         }
         self.recent_searches(ctx);
         self.library_menu(ctx);
-        self.more_menu(ctx, f32::MAX)
+        self.more_menu(ctx, f32::MAX);
+        self.v.kb_up = ctx.ime_area.is_some();
     }
     /// Whether the open page is one that a tab opens. Those have nothing to go back to.
     fn at_a_tab(&self) -> bool {
@@ -268,6 +269,128 @@ impl Desk {
         }
         if r.released && self.v.library_pull > SWIPE {
             self.history_back()
+        }
+    }
+}
+
+
+impl Desk {
+    /// The floating three-tab pill of the wide layout on a phone,
+    /// drawn like a liquid-glass tab bar: press it and slide across
+    /// the tabs — the glass lens follows the finger, and letting go
+    /// lands on the tab under it. A plain tap works too.
+    pub fn mobile_tabs(&mut self, ctx: &mut Context) {
+        if !MOBILE || self.v.phone || self.v.expanded {
+            return;
+        }
+        let s = ctx.safe;
+        if ctx.screen.bottom() - s.bottom() > 120. {
+            return; // the keyboard is up
+        }
+        let under = if css::spotify() {
+            spotify::BAR
+        } else if s.width() < 700. {
+            104. + self.look.gap
+        } else {
+            76. + self.look.gap
+        };
+        let w = (s.width() - 32.).clamp(240., 340.).min((s.width() - 16.).max(120.));
+        let h = 58.;
+        let bottom = s.bottom() - under - 12.;
+        let rect = Rect {
+            min: vec2(s.center().x - w * 0.5, bottom - h),
+            max: vec2(s.center().x + w * 0.5, bottom),
+        };
+        let id = Id::new("tab-pill");
+        let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+        let mut ui = Ui::new(ctx, layer, id, rect);
+        let r = ui.interact(id.with("hit"), rect, Sense::Drag);
+        let tabs: [(Icon, &str, Route); 3] = [
+            (Icon::Home, "Home", Route::home()),
+            (Icon::Search, "Search", Route::Search(String::new())),
+            (Icon::Library, "Library", Route::library()),
+        ];
+        let active = tabs
+            .iter()
+            .position(|(_, _, rt)| match rt {
+                Route::Home(_) => matches!(self.route, Route::Home(_)),
+                Route::Search(_) => matches!(self.route, Route::Search(_)),
+                Route::Library(_) => matches!(self.route, Route::Library(_)),
+                _ => false,
+            })
+            .unwrap_or(0);
+        let tw = rect.width() / 3.;
+        let dragging = r.held && r.pointer.is_some();
+        let target = if dragging {
+            r.pointer
+                .unwrap()
+                .x
+                .clamp(rect.left() + tw * 0.5, rect.right() - tw * 0.5)
+        } else {
+            rect.left() + (active as f32 + 0.5) * tw
+        };
+        let now = ui.ctx.time;
+        let dt = (now - self.v.tab_lens_at).clamp(0., 0.1) as f32;
+        self.v.tab_lens_at = now;
+        if self.v.tab_lens_x == 0. {
+            self.v.tab_lens_x = target;
+        }
+        let rate = if dragging { 30. } else { 14. };
+        self.v.tab_lens_x += (target - self.v.tab_lens_x) * (1. - (-dt * rate).exp());
+        if dragging {
+            ui.ctx.request_repaint();
+        }
+        let lens_i = (((self.v.tab_lens_x - rect.left()) / tw).floor() as usize).min(2);
+        if css::spotify() {
+            let mut p = ui.painter();
+            p.fill(rect, Corner::Capsule, Color::hex(0x232323).alpha(0.94));
+            p.stroke(rect, Corner::Capsule, 1., Color::white(0.08));
+        } else {
+            let mut m = ui.ctx.theme.thick;
+            m.blur = self.look.blur;
+            let mut g = Glass::new(rect, Corner::Capsule, m);
+            let _ = ui.ctx.prepare_glass(id, &mut g, true);
+            ui.painter().glass(&g);
+        }
+        {
+            let lw = tw * if dragging { 1.14 } else { 1.02 };
+            let lens = Rect::from_center_size(
+                vec2(self.v.tab_lens_x, rect.center().y),
+                vec2(lw, rect.height() - 12.),
+            );
+            ui.painter().fill(
+                lens,
+                Corner::Capsule,
+                Color::white(if css::spotify() { 0.13 } else { 0.20 }),
+            );
+        }
+        for (n, (icon, label, _)) in tabs.iter().enumerate() {
+            let cx = rect.left() + (n as f32 + 0.5) * tw;
+            let on = n == active || (dragging && n == lens_i);
+            let c = if on { text_color() } else { muted_color() };
+            ui.painter().icon(vec2(cx, rect.center().y - 9.), 20., *icon, c);
+            let cell = sub(rect, n as f32 * tw, 0., tw, rect.height());
+            center(
+                ui,
+                sub(cell, 0., rect.height() * 0.5 + 3., tw, 15.),
+                tr(label),
+                10.,
+                Weight::Medium,
+                c,
+            );
+        }
+        if r.released {
+            // The pointer may already be gone on the release frame; the
+            // lens centre is where the finger last showed itself.
+            let px = r.pointer.map_or(self.v.tab_lens_x, |p| p.x);
+            let idx = (((px - rect.left()) / tw).floor() as i32).clamp(0, 2) as usize;
+            // A second press on the search begins a new one.
+            self.v.focus_search = idx == active && idx == 1;
+            self.v.pane = Pane::None;
+            if !self.v.focus_search {
+                let route = tabs[idx].2.clone();
+                self.visit(route);
+            }
         }
     }
 }

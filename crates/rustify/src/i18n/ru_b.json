@@ -749,5 +749,10 @@
  "At most 6 effects": "Tối đa 6 hiệu ứng cùng lúc",
  "YouTube": "YouTube",
  "Couldn't load this video": "Не удалось загрузить это видео",
- "Searching YouTube…": "Поиск на YouTube…"
+ "Searching YouTube…": "Поиск на YouTube…",
+  "Glass transparency": "Glass transparency",
+  "Light": "Light",
+  "Milky": "Milky",
+  "Frosted": "Frosted",
+  "Crystal": "Crystal"
 }

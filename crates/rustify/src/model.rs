@@ -551,19 +551,10 @@ pub struct Extras {
     /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
     #[serde(default)]
     pub fps_custom: u16,
-    /// Cover bounce in the big player: 0 off, 1 music, 2 bass, 3 beat, 4 all.
+    /// Liquid-glass tint override (0 clear .. 0.5 milky); None keeps
+    /// the skin default.
     #[serde(default)]
-    pub bounce: u8,
-    /// The bounce default has been handed out once (migration).
-    #[serde(default)]
-    pub bounce_init: bool,
-    /// Bottom wave colour: 0 rainbow, 1 the cover's palette, 2 accent.
-    #[serde(default)]
-    pub wave_color: u8,
-    /// Wave edge: 0 auto (bottom in portrait, left in landscape),
-    /// 1 bottom, 2 left, 3 right.
-    #[serde(default)]
-    pub wave_dir: u8,
+    pub glass_tint: Option<f32>,
     /// Playback speed in percent (100 is normal). 0 in old files also
     /// means normal, so no migration is needed.
     #[serde(default)]
@@ -899,6 +890,17 @@ pub struct View {
     pub connect_active: Option<connect::DeviceView>,
     pub connect_prev_active: Option<connect::DeviceView>,
     pub connect_switch_at: f64,
+    /// Whether the keyboard was up last phone-layout frame, so a
+    /// stale keyboard inset cannot hide the bars on its own.
+    pub kb_up: bool,
+    /// Liquid pill tab-bar lens centre (absolute x) and its clock.
+    pub tab_lens_x: f32,
+    pub tab_lens_at: f64,
+    /// Music drop-folder watch: last check, last signature, and
+    /// whether the running scan stays quiet (no toast).
+    pub music_at: f64,
+    pub music_seen: u64,
+    pub music_quiet: bool,
     /// The YouTube half of the combined search, keyed by the query
     /// it belongs to.
     pub yt_query: String,

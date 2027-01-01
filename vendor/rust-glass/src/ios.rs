@@ -72,6 +72,13 @@ pub(crate) fn keyboard_height() -> f32 {
     KEYBOARD.get()
 }
 
+/// Forgets the keyboard height when the window goes away, so coming
+/// back from another app does not inherit a keyboard that is not
+/// actually up (and the bars it pushed off screen).
+pub(crate) fn reset_keyboard_height() {
+    KEYBOARD.set(0.);
+}
+
 /// The major version of the iOS (or iPadOS) the app runs on, read once from
 /// `operatingSystemVersionString` (for example "Version 17.4 (Build ...)").
 /// 0 when it cannot be read. Reading the string instead of the version

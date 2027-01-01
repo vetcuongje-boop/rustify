@@ -59,7 +59,7 @@ impl CustomTheme {
     /// Colors of the Spotify desktop app.
     fn spotify() -> Self {
         let gray = |hex| Some(Color::hex(hex));
-        let (green, clear) = (Some(Color::hex(0x1ed760)), Some(Color::TRANSPARENT));
+        let (green, clear) = (Some(Color::hex(0xd6d6d6)), Some(Color::TRANSPARENT));
         Self {
             bg_top: gray(0x121212),
             bg_bottom: gray(0x121212),

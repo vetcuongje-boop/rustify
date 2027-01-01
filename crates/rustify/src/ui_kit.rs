@@ -1,13 +1,13 @@
 use super::*;
 use rust_glass::paint::Painter;
 use std::{borrow::Cow, hash::Hash};
-pub const WHITE: Color = Color::hex(0xfaf9ff);
-pub const MUTED: Color = Color::hex(0xb9b7cb);
-pub const FAINT: Color = Color::hex(0x9896af);
-pub const ACCENT: Color = Color::hex(0xc0adff);
-pub const INK: Color = Color::hex(0x1b1033);
-pub const PINK: Color = Color::hex(0xff83ac);
-pub const SPOTIFY_GREEN: Color = Color::hex(0x1ed760);
+pub const WHITE: Color = Color::hex(0xfafafa);
+pub const MUTED: Color = Color::hex(0xb9b9b9);
+pub const FAINT: Color = Color::hex(0x989898);
+pub const ACCENT: Color = Color::hex(0xd6d6d6);
+pub const INK: Color = Color::hex(0x141414);
+pub const PINK: Color = Color::hex(0xd9d9d9);
+pub const SPOTIFY_GREEN: Color = Color::hex(0xbdbdbd);
 pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
     css::active().accent.unwrap_or(ACCENT)
@@ -115,11 +115,14 @@ pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
 pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
-    let (hue, sat, _) = Color::hex(color).to_hsv();
-    let c = Color::from_hsv(hue, sat.max(0.52), 0.84);
+    // The glow keeps the artwork's brightness but drops its colour:
+    // the whole app lives in gray and black now.
+    let arr = Color::hex(color).to_array();
+    let lum = (0.2126 * arr[0] + 0.7152 * arr[1] + 0.0722 * arr[2]).clamp(0.18, 0.8);
+    let c = Color::from_hsv(0., 0., lum);
     let theme = css::active();
-    let top = theme.bg_top.unwrap_or(Color::hex(0x211c38));
-    let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x090911));
+    let top = theme.bg_top.unwrap_or(Color::hex(0x1a1a1a));
+    let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x0a0a0a));
     let glow_col = theme.bg_glow.unwrap_or_else(|| c.fade(0.46));
     let mut p = ctx.background();
     p.gradient(s.expand(bleed), 0., top, bottom, vec2(0.25, 1.));
@@ -1143,9 +1146,9 @@ pub fn cover_radius(width: f32) -> f32 {
 /// Colors of a cover that is not there yet.
 fn placeholder(fallback: Icon) -> (u32, u32) {
     match fallback {
-        Icon::Heart => (0x6439ed, 0xe7beff),
+        Icon::Heart => (0x484848, 0x262626),
         _ if css::spotify() => (0x333333, 0x282828),
-        _ => (0x50496d, 0x211e32),
+        _ => (0x3c3c3c, 0x1d1d1d),
     }
 }
 pub fn folder_art(ui: &mut Ui, a: Rect) {
@@ -1493,8 +1496,8 @@ impl Art {
                 p.gradient(
                     s,
                     0.,
-                    Color::hex(0x080714).fade(0.48 * wall_alpha * ov),
-                    Color::hex(0x080714).fade(0.75 * wall_alpha * ov),
+                    Color::hex(0x080808).fade(0.48 * wall_alpha * ov),
+                    Color::hex(0x080808).fade(0.75 * wall_alpha * ov),
                     vec2(-0.14, 1.),
                 );
                 drop(p);
@@ -1502,7 +1505,7 @@ impl Art {
                 let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
-                    Color::hex(0x080714)
+                    Color::hex(0x080808)
                         .fade((1. - light / (bright * kept).max(1.)).clamp(0., 1.) * wall_alpha * ov)
                 };
                 ctx.background().gradient(s, 0., veil(0.52), veil(0.25), vec2(-0.14, 1.))
@@ -1650,7 +1653,7 @@ impl Desk {
                 a.center(),
                 (a.width().min(a.height()) * 0.44).max(4.),
                 fallback,
-                WHITE.fade((1. - alpha).max(0.)),
+                WHITE.fade((1. - alpha).max(0.) * 0.6),
             )
         }
         if let Some((id, _, aspect)) = loaded {

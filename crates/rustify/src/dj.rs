@@ -7,10 +7,10 @@ mod mark;
 mod thought;
 use thought::{Action, Thought};
 
-const MINT: Color = Color::hex(0x19e68c);
-const ICE: Color = Color::hex(0xd2e6ff);
-const BLUE: Color = Color::hex(0x2860ba);
-const DEEP: Color = Color::hex(0x153f82);
+const MINT: Color = Color::hex(0x8c8c8c);
+const ICE: Color = Color::hex(0xe0e0e0);
+const BLUE: Color = Color::hex(0x545454);
+const DEEP: Color = Color::hex(0x3b3b3b);
 const PICK: &str = "Let DJ pick";
 const SEND_TIME: f64 = 0.48;
 const SUGGESTIONS: &[&str] = &[
@@ -789,7 +789,7 @@ impl Desk {
         let speaks = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         let over = ctx.input.pointer.is_some_and(|p| home.contains(p));
         let lit = ctx.animate_bool(id.with("lit"), self.dj.open || speaks || over, Tuning::SMOOTH).clamp(0., 1.).max(t);
-        let tint = Color::hex(0x095bb5).fade(0.88 * lit);
+        let tint = Color::hex(0x5c5c5c).fade(0.88 * lit);
         let flat = ctx.theme.flat.is_some();
         let panel_fade = smoothstep(0.0, 0.24, t);
         let mut shapes = vec![GlassShape::new(home, Corner::Capsule).tint(Some(tint))];
@@ -809,7 +809,7 @@ impl Desk {
                 a,
                 radius,
                 BLUE,
-                Color::hex(0x1e4f9b),
+                Color::hex(0x4d4d4d),
                 vec2(0.24, 1.),
             );
             ui.opacity = 1.;
@@ -839,7 +839,7 @@ impl Desk {
                     a,
                     radius,
                     BLUE.fade(0.66 * spread),
-                    Color::hex(0x1e4f9b).fade(0.86 * spread),
+                    Color::hex(0x4d4d4d).fade(0.86 * spread),
                     vec2(0.24, 1.),
                 );
             }
@@ -933,8 +933,8 @@ impl Desk {
         ui.painter().gradient(
             visual,
             Corner::Capsule,
-            Color::hex(0x398dff).fade(0.36 * lit * (1. - fuse / 36.)),
-            Color::hex(0x0350aa).fade(0.55 * lit * (1. - fuse / 36.)),
+            Color::hex(0x8a8a8a).fade(0.36 * lit * (1. - fuse / 36.)),
+            Color::hex(0x3d3d3d).fade(0.55 * lit * (1. - fuse / 36.)),
             vec2(0.3, 1.),
         );
         if hov > 0.002 {
