@@ -750,7 +750,7 @@
  "YouTube": "YouTube",
  "Couldn't load this video": "Dieses Video konnte nicht geladen werden",
  "Searching YouTube…": "YouTube wird durchsucht…",
-  "Glass transparency": "Glass transparency",
+  "Glass transparency": "Glastransparenz",
   "Light": "Light",
   "Milky": "Milky",
   "Frosted": "Frosted",
@@ -760,5 +760,15 @@
   "Motion & power saver": "Bewegung & Energie sparen",
   "Mild": "Leicht",
   "Medium": "Mittel",
-  "Strong": "Stark"
+  "Strong": "Stark",
+  "Choose music files": "Musikdateien wählen",
+  "Fullscreen": "Vollbild",
+  "App icon": "App-Symbol",
+  "Gray": "Grau",
+  "Green": "Grün",
+  "Sky": "Himmelblau",
+  "Red": "Rot",
+  "Pink": "Rosa",
+  "OLED": "OLED",
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Strg + und Strg − ändern überall, Strg 0 stellt den Standard wieder her."
 }

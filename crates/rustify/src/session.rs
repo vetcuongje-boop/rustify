@@ -224,6 +224,10 @@ impl Desk {
             extra.search_history_v2 = true;
         }
         extra.validate_eq();
+        if !extra.zoom_v2 {
+            extra.zoom = zoom_migrate(extra.zoom);
+            extra.zoom_v2 = true;
+        }
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
         let skin = extra.skin.unwrap_or_default();

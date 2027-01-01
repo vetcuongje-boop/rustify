@@ -967,6 +967,10 @@ impl<A: App> Host<A> {
                 }
                 #[cfg(not(target_os = "ios"))]
                 HostCommand::SetOrientation(_) => {}
+                #[cfg(target_os = "ios")]
+                HostCommand::SetAppIcon(icon) => crate::ios::set_app_icon(icon.as_deref()),
+                #[cfg(not(target_os = "ios"))]
+                HostCommand::SetAppIcon(_) => {}
                 HostCommand::Close => if self.app.close_requested(&mut self.ctx) {
                     self.hide(el);
                     el.exit();

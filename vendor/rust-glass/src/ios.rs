@@ -24,6 +24,8 @@ use crate::input::{Event, Key};
 unsafe extern "C" {
     static UIKeyboardWillChangeFrameNotification: &'static NSString;
     static UIKeyboardFrameEndUserInfoKey: &'static NSString;
+    static UIApplicationWillResignActiveNotification: &'static NSString;
+    static UIApplicationDidBecomeActiveNotification: &'static NSString;
 }
 #[link(name = "SafariServices", kind = "framework")]
 unsafe extern "C" {}
@@ -77,6 +79,23 @@ pub(crate) fn keyboard_height() -> f32 {
 /// actually up (and the bars it pushed off screen).
 pub(crate) fn reset_keyboard_height() {
     KEYBOARD.set(0.);
+}
+
+/// The alternate app icon by name, or the primary one for `None`
+/// (iOS only; a name missing from the bundle simply does nothing).
+pub(crate) fn set_app_icon(name: Option<&str>) {
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![class!(UIApplication), sharedApplication];
+        match name {
+            Some(name) => {
+                let icon = NSString::from_str(name);
+                let () = msg_send![&*app, setAlternateIconName: &*icon, completionHandler: std::ptr::null::<AnyObject>()];
+            }
+            None => {
+                let () = msg_send![&*app, setAlternateIconName: std::ptr::null::<NSString>(), completionHandler: std::ptr::null::<AnyObject>()];
+            }
+        }
+    }
 }
 
 /// The major version of the iOS (or iPadOS) the app runs on, read once from
@@ -181,6 +200,19 @@ extern "C-unwind" fn delete_tick(field: &AnyObject, _: Sel, _: *mut AnyObject) {
     erase(field);
 }
 
+/// The app went to sleep: a keyboard height remembered from before
+/// would push every bottom bar up the screen on return, so forget
+/// it. A keyboard that really comes back posts its frame again.
+extern "C-unwind" fn app_resigned(_: &AnyObject, _: Sel, _: &AnyObject) {
+    KEYBOARD.set(0.);
+    send(Vec::new());
+}
+
+/// The app woke up: redraw so the insets are recomputed at once.
+extern "C-unwind" fn app_active(_: &AnyObject, _: Sel, _: &AnyObject) {
+    send(Vec::new());
+}
+
 extern "C-unwind" fn moved(_: &AnyObject, _: Sel, note: &AnyObject) {
     let height = unsafe {
         let info: Option<Retained<AnyObject>> = msg_send![note, userInfo];
@@ -211,6 +243,8 @@ fn field_class() -> &'static AnyClass {
             class.add_method(sel!(deleteBackward), delete as extern "C-unwind" fn(_, _));
             class.add_method(sel!(rustGlassDeleteTick:), delete_tick as extern "C-unwind" fn(_, _, _));
             class.add_method(sel!(rustGlassKeyboardMoved:), moved as extern "C-unwind" fn(_, _, _));
+            class.add_method(sel!(rustGlassAppResigned:), app_resigned as extern "C-unwind" fn(_, _, _));
+            class.add_method(sel!(rustGlassAppActive:), app_active as extern "C-unwind" fn(_, _, _));
         }
         class.register()
     })
@@ -252,6 +286,20 @@ impl Keys {
                 addObserver: &*field,
                 selector: sel!(rustGlassKeyboardMoved:),
                 name: UIKeyboardWillChangeFrameNotification,
+                object: std::ptr::null::<AnyObject>()
+            ];
+            let () = msg_send![
+                &*center,
+                addObserver: &*field,
+                selector: sel!(rustGlassAppResigned:),
+                name: UIApplicationWillResignActiveNotification,
+                object: std::ptr::null::<AnyObject>()
+            ];
+            let () = msg_send![
+                &*center,
+                addObserver: &*field,
+                selector: sel!(rustGlassAppActive:),
+                name: UIApplicationDidBecomeActiveNotification,
                 object: std::ptr::null::<AnyObject>()
             ];
             Some(Self { field })

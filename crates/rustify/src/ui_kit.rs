@@ -8,8 +8,35 @@ pub const ACCENT: Color = Color::hex(0xd6d6d6);
 pub const INK: Color = Color::hex(0x141414);
 pub const PINK: Color = Color::hex(0xd9d9d9);
 pub const SPOTIFY_GREEN: Color = Color::hex(0xbdbdbd);
+/// App-icon themes: (accent hex, pure-black OLED surfaces, alternate
+/// icon name). Index 0 is the plain gray look; the whole accent
+/// follows the chosen icon.
+pub const ICON_THEMES: [(u32, bool, Option<&'static str>); 6] = [
+    (0, false, None),
+    (0x1ed760, false, Some("RustifyAltGreen")),
+    (0x39b8e8, false, Some("RustifyAltSky")),
+    (0xef4444, false, Some("RustifyAltRed")),
+    (0xffffff, true, Some("RustifyAltOLED")),
+    (0xf472b6, false, Some("RustifyAltPink")),
+];
+static THEME_HEX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static THEME_OLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Points the accent (and, for OLED, the background) at the chosen
+/// icon theme. Called each frame from the shell.
+pub fn set_icon_theme(hex: u32, oled: bool) {
+    THEME_HEX.store(hex, std::sync::atomic::Ordering::Relaxed);
+    THEME_OLED.store(oled, std::sync::atomic::Ordering::Relaxed);
+}
+/// Whether the OLED theme (pure black surfaces) is active.
+pub fn theme_oled() -> bool {
+    THEME_OLED.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
+    let hex = THEME_HEX.load(std::sync::atomic::Ordering::Relaxed);
+    if hex != 0 {
+        return Color::hex(hex);
+    }
     css::active().accent.unwrap_or(ACCENT)
 }
 pub fn text_color() -> Color {
@@ -31,6 +58,9 @@ pub fn ink_color() -> Color {
 pub struct Look {
     /// Blur radius of glass.
     pub blur: f32,
+    /// The blur radius the skin shipped with; the glass slider scales
+    /// `blur` from this base, so it cannot drift frame by frame.
+    pub blur0: f32,
     /// How milky glass is, from 0 to 1.
     pub tint: f32,
     /// Brightest the artwork behind text may get, from 0 to 255. 54 keeps grey text at 4.5:1,
@@ -51,7 +81,7 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { blur: 28., tint: 0.14, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
+        Self { blur: 28., blur0: 28., tint: 0.14, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
     }
 }
 impl Look {
@@ -61,7 +91,7 @@ impl Look {
             // Turning the glass version off turns it off: no blur radius is
             // carried over, so nothing downstream can quietly keep paying
             // for backdrop capture and blur passes.
-            Skin::Spotify => Self { blur: 0., tint: 0., radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
+            Skin::Spotify => Self { blur: 0., blur0: 0., tint: 0., radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
@@ -121,9 +151,10 @@ pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
     let lum = (0.2126 * arr[0] + 0.7152 * arr[1] + 0.0722 * arr[2]).clamp(0.18, 0.8);
     let c = Color::from_hsv(0., 0., lum);
     let theme = css::active();
-    let top = theme.bg_top.unwrap_or(Color::hex(0x1a1a1a));
-    let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x0a0a0a));
-    let glow_col = theme.bg_glow.unwrap_or_else(|| c.fade(0.46));
+    let oled = theme_oled();
+    let top = if oled { Color::BLACK } else { theme.bg_top.unwrap_or(Color::hex(0x1a1a1a)) };
+    let bottom = if oled { Color::BLACK } else { theme.bg_bottom.unwrap_or(Color::hex(0x0a0a0a)) };
+    let glow_col = if oled { Color::TRANSPARENT } else { theme.bg_glow.unwrap_or_else(|| c.fade(0.46)) };
     let mut p = ctx.background();
     p.gradient(s.expand(bleed), 0., top, bottom, vec2(0.25, 1.));
     if glow_col.a > 0.001 {
@@ -1457,11 +1488,13 @@ impl Art {
         let solid_custom_bg = theme.has_custom_bg()
             && theme.bg_top.map_or(true, |c| c.a >= 0.99)
             && theme.bg_bottom.map_or(true, |c| c.a >= 0.99);
-        let wall_alpha = match theme.wallpaper_opacity {
+        let wall_alpha = if theme_oled() {
+            0.
+        } else { match theme.wallpaper_opacity {
             Some(op) => op.clamp(0., 1.),
             None if solid_custom_bg => 0.,
             None => 1.,
-        };
+        } };
         if theme.has_custom_bg()
             || self.wall.is_none()
             || (self.previous.is_none() && t < 1.)

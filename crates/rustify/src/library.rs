@@ -1203,6 +1203,7 @@ impl Desk {
         if let Some(skin) = skin::cards(ui, a, self.extra.skin.or(Some(Skin::Glass))) {
             self.set_skin(ui.ctx, skin)
         }
+        self.app_icon_row(ui);
         self.zoom_level(ui);
         if !css::spotify() && self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
             self.extra.plain ^= true;
@@ -1213,7 +1214,7 @@ impl Desk {
         if ui
             .in_rect("glass-tint", b, |ui| {
                 ui.add(
-                    Slider::new(&mut tint, 0.0..=0.5)
+                    Slider::new(&mut tint, 0.0..=0.65)
                         .width(b.width())
                         .tint(WHITE)
                         .track_color(Color::white(0.18)),
@@ -1601,28 +1602,75 @@ impl Desk {
         #[cfg(windows)]
         crate::setup::portable_action(ui, &mut self.setup_child);
     }
+    /// The app-icon colour themes as swatches; choosing one switches
+    /// the icon itself (on iOS) and points the whole accent after it.
+    fn app_icon_row(&mut self, ui: &mut Ui) {
+        let names = ["Gray", "Green", "Sky", "Red", "OLED", "Pink"];
+        let grads: [(u32, u32); 6] = [
+            (0x2a2a2a, 0x6a6a6a),
+            (0x0a3d1f, 0x1ed760),
+            (0x0c4a6e, 0x38bdf8),
+            (0x7f1d1d, 0xef4444),
+            (0x000000, 0x1a1a1a),
+            (0x9d174d, 0xf472b6),
+        ];
+        let a = row(ui, 66.);
+        ui.painter().fill(a, 13., Color::white(0.044));
+        text(ui, sub(a, 15., 9., a.width() - 30., 22.), tr("App icon"), 15., Weight::Medium, WHITE);
+        let cell_w = ((a.width() - 24.) / 6.).min(56.);
+        let x0 = a.center().x - cell_w * 3.;
+        for (n, (name, (hi, lo))) in names.iter().zip(grads.iter()).enumerate() {
+            let cell = rect(x0 + n as f32 * cell_w, a.top() + 26., cell_w, 38.);
+            let icon_rect = Rect::from_center_size(vec2(cell.center().x, cell.top() + 14.), vec2(28., 28.));
+            let (r, _h) = hit(ui, ("icon-theme", n), cell, tr(name));
+            let mut p = ui.painter();
+            p.gradient(icon_rect, Corner::Radius(8.), Color::hex(*hi), Color::hex(*lo), vec2(0., 1.));
+            for (i, f) in [0.45f32, 0.75, 1.0].iter().enumerate() {
+                let bx = icon_rect.center().x + (i as f32 - 1.) * 6.5;
+                p.fill(Rect::from_center_size(vec2(bx, icon_rect.center().y), vec2(3.2, 15. * f)), Corner::Capsule, Color::WHITE);
+            }
+            let chosen = n as u8 == self.extra.icon_theme;
+            if chosen {
+                p.stroke(icon_rect.expand(2.5), Corner::Radius(10.), 2., accent_color());
+            }
+            center(
+                ui,
+                sub(cell, 0., 32., cell_w, 14.),
+                tr(name),
+                10.5,
+                Weight::Medium,
+                if chosen { text_color() } else { muted_color() },
+            );
+            if r.clicked() && !chosen {
+                self.extra.icon_theme = n as u8;
+                self.save();
+                let alt = ICON_THEMES[n].2.map(|s| s.to_string());
+                ui.ctx.host_commands.push(rust_glass::context::HostCommand::SetAppIcon(alt));
+            }
+        }
+    }
     /// The interface size: a line of stops, and above three of them how much fits a page then.
     fn zoom_level(&mut self, ui: &mut Ui) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
         let w = ui.available_width();
-        let hint = if MOBILE { "" } else { tr("Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to 100%.") };
+        let hint = if MOBILE { "" } else { tr("Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.") };
         let hint = ui.layout_text(hint, &TextStyle::new(13.).wrap(w - 122.));
         let a = row(ui, hint.size.y + 224.);
         ui.painter().fill(a, 13., Color::white(0.044));
         text(ui, sub(a, 15., 12., w - 122., 22.), tr("Zoom level"), 15., Weight::Medium, WHITE);
         ui.painter().text(vec2(a.left() + 15., a.top() + 36.), &hint, MUTED);
         let mut to = None;
-        if ui.add_enabled(now != 0, |ui| pill(ui, "zoom-reset", sub(a, w - 92., 12., 78., 34.), tr("Reset"), None, false)) {
-            to = Some(0)
+        if ui.add_enabled(now != ZOOM_STEPS, |ui| pill(ui, "zoom-reset", sub(a, w - 92., 12., 78., 34.), tr("Reset"), None, false)) {
+            to = Some(ZOOM_STEPS)
         }
         ui.ctx.access_label(ui.make_id("zoom-reset"), tr("Reset zoom level"));
         // Next to a side panel in the smallest window the pictures shrink, so the outer ones stay inside.
         let k = if w < 380. { 0.75 } else { 1. };
-        let step = ((w - 30.) / 7.).min((w - 30. - 84. * k) / 6.);
+        let step = ((w - 30.) / 5.).min((w - 30. - 84. * k) / 4.);
         let x = |n: i8| a.center().x + n as f32 * step;
         let color = |h: f32, t: f32| muted_color().lerp(WHITE, h).lerp(accent_color(), t);
         let top = a.top() + hint.size.y + 56.;
-        for (n, raw_name, (cols, lines, tall), covers) in [(-3, "Dense", (3, 3, 4.), 6), (0, "Default", (2, 2, 7.), 4), (3, "Spacious", (2, 2, 13.), 3)] {
+        for (n, raw_name, (cols, lines, tall), covers) in [(-2, "Dense", (3, 3, 4.), 6), (2, "Default", (2, 2, 7.), 4)] {
             let name = tr(raw_name);
             let b = rect(x(n) - 42. * k, top + 66. * (1. - k), 84. * k, 66. * k).snap(ui.ctx.pixels_per_point);
             let zoom_name = tf("{name} zoom", &[("name", name)]);

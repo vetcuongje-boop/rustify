@@ -1470,21 +1470,21 @@ async fn zoom_in_settings() {
     let scale = |w: &Walk| w.host.ctx.pixels_per_point;
     let mut w = Walk::playing(NORMAL).await;
     w.go(Route::Settings).await;
-    w.scroll_to("100%", 420.).await;
-    for (label, expected) in [("120%", 1.2), ("70%", 0.7), ("Spacious zoom", 1.3), ("Dense zoom", 0.7), ("Default zoom", 1.), ("90%", 0.9)] {
-        w.scroll_to("100%", 300.).await;
+    w.scroll_to("90%", 420.).await;
+    for (label, expected) in [("80%", 0.8), ("70%", 0.7), ("Dense zoom", 0.5), ("Default zoom", 0.9), ("50%", 0.5), ("90%", 0.9)] {
+        w.scroll_to("90%", 300.).await;
         w.click(label);
         w.wait().await;
         assert_eq!(scale(&w), expected, "{label}");
     }
     w.click("Reset zoom level");
     w.wait().await;
-    assert_eq!((scale(&w), w.desk().extra.zoom), (1., 0));
+    assert_eq!((scale(&w), w.desk().extra.zoom), (0.9, 2));
     // One Tab stop, and the arrows move on from there. The focus follows the choice.
     let stop = |w: &Walk, label: &str| w.host.ctx.access_nodes().iter().find(|n| n.label == label).expect("a stop").id;
-    let id = stop(&w, "100%");
+    let id = stop(&w, "90%");
     w.host.ctx.set_focus(Some(id));
-    for (key, expected) in [(Key::Right, 1.1), (Key::Right, 1.2), (Key::Left, 1.1), (Key::Left, 1.), (Key::Left, 0.9)] {
+    for (key, expected) in [(Key::Right, 0.9), (Key::Left, 0.8), (Key::Left, 0.7), (Key::Right, 0.8), (Key::Left, 0.7)] {
         w.tap(key);
         w.frames(3);
         assert_eq!(scale(&w), expected, "{key:?}");
@@ -1492,26 +1492,26 @@ async fn zoom_in_settings() {
     w.tap(Key::Tab);
     w.key(Key::Tab, false, true);
     w.wait().await;
-    let id = stop(&w, "90%");
+    let id = stop(&w, "70%");
     assert!(w.host.ctx.shows_focus(id), "Tab returns to the chosen stop");
     w.save("78-zoom-focus");
     // A step the window has no room for changes nothing and says why.
     let mut w = Walk::playing(SMALL).await;
     w.go(Route::Settings).await;
-    w.scroll_to("100%", 300.).await;
-    w.click("130%");
+    w.scroll_to("90%", 300.).await;
+    w.click("90%");
     w.frames(20);
-    assert_eq!((scale(&w), w.desk().extra.zoom), (1., 0));
+    assert_eq!((scale(&w), w.desk().extra.zoom), (0.9, 2));
     w.save("79-zoom-no-room");
     // The same when the window became too small after the choice.
     let mut w = Walk::playing(SMALL).await;
     w.app.2 = 1.;
     w.desk().extra.zoom = 3;
     w.go(Route::Settings).await;
-    w.scroll_to("100%", 300.).await;
-    w.click("120%");
+    w.scroll_to("90%", 300.).await;
+    w.click("90%");
     w.frames(20);
-    assert_eq!((scale(&w), w.desk().extra.zoom), (1., 2));
+    assert_eq!((scale(&w), w.desk().extra.zoom), (0.9, 2));
     w.save("79-zoom-shrunk-window");
 }
 #[tokio::test(flavor = "multi_thread")]
@@ -1522,16 +1522,16 @@ async fn settings_at_every_size() {
         let mut w = Walk::playing(size).await;
         w.go(Route::Settings).await;
         w.save(&format!("90-{tag}-settings"));
-        for (pane, zoom, also) in [(Pane::None, 0, ""), (Pane::Queue, 0, "-queue"), (Pane::None, 3, "-130")] {
+        for (pane, zoom, also) in [(Pane::None, 2, ""), (Pane::Queue, 2, "-queue"), (Pane::None, 2, "-90")] {
             // The smallest window has no room to zoom in.
-            if size == SMALL && zoom > 0 {
+            if size == SMALL && zoom > 2 {
                 continue;
             }
             w.desk().v.pane = pane;
             w.desk().extra.zoom = zoom;
             w.wait().await;
-            w.scroll_to("100%", 260.).await;
-            let (a, bar) = (w.node("100%").expect("the usual size").rect, w.desk().v.floating[0]);
+            w.scroll_to("90%", 260.).await;
+            let (a, bar) = (w.node("90%").expect("the usual size").rect, w.desk().v.floating[0]);
             assert!((a.center().x - bar.center().x).abs() <= 1., "{tag}{also}: the settings are not in the middle of the page");
             assert!(a.width() >= 30. && a.height() >= 30.);
             let first = w.node("Dense zoom").expect("a picture").rect;

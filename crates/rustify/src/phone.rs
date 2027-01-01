@@ -359,27 +359,40 @@ impl Desk {
             p.fill(rect, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
             p.stroke(rect, Corner::Capsule, 1., Color::white(0.10));
         } else {
-            let mut m = ui.ctx.theme.thick;
-            m.blur = self.look.blur;
-            m.dark_range = (0.02, 0.12);
+            let m = ui.ctx.theme.thick;
             let mut g = Glass::new(rect, Corner::Capsule, m);
+            if dragging {
+                if let Some(p) = r.pointer {
+                    g = g.glow(p, 0.85);
+                }
+            }
             let _ = ui.ctx.prepare_glass(id, &mut g, true);
             ui.painter().glass(&g);
         }
         {
-            let lw = tw * if dragging { 1.22 } else { 1.02 };
+            let stretch = if dragging { (target - self.v.tab_lens_x).abs().min(tw * 0.5) } else { 0. };
+            let lw = tw * if dragging { 1.22 } else { 1.02 } + stretch * 0.55;
             let lens = Rect::from_center_size(
                 vec2(self.v.tab_lens_x, rect.center().y),
                 vec2(lw, rect.height() - 12.),
             );
             let (hi, lo) = if css::spotify() { (0.27, 0.15) } else { (0.34, 0.18) };
+            ui.painter().shadow(lens, Corner::Capsule, 10., Color::black(0.28));
             ui.painter().gradient(lens, Corner::Capsule, Color::white(hi), Color::white(lo), vec2(0., 1.));
+            ui.painter().stroke(lens, Corner::Capsule, 1., Color::white(0.30));
+            ui.painter().gradient(
+                sub(lens, 12., 2., (lens.width() - 24.).max(4.), 7.),
+                Corner::Capsule,
+                Color::white(0.35),
+                Color::white(0.),
+                vec2(0., 1.),
+            );
         }
         for (n, (icon, label, _)) in tabs.iter().enumerate() {
             let cx = rect.left() + (n as f32 + 0.5) * tw;
             let on = n == active || (dragging && n == lens_i);
             let c = if on { text_color() } else { muted_color() };
-            ui.painter().icon(vec2(cx, rect.center().y - 9.), 20., *icon, c);
+            ui.painter().icon(vec2(cx, rect.center().y - 9.), if on { 21.5 } else { 19.5 }, *icon, c);
             let cell = sub(rect, n as f32 * tw, 0., tw, rect.height());
             center(
                 &mut ui,

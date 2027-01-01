@@ -27,10 +27,11 @@ install -m 644 "$ROOT/LICENSE" "$APP/LICENSE.txt"
 
 # Names that iOS looks up by itself, with the size in points and the scale.
 icon() {
+    local src=${3:-$ROOT/assets/rustify_ios.png}
     if [ "$(uname)" = Darwin ]; then
-        sips -z "$1" "$1" "$ROOT/assets/rustify_ios.png" --out "$APP/$2.png" >/dev/null
+        sips -z "$1" "$1" "$src" --out "$APP/$2.png" >/dev/null
     else
-        convert "$ROOT/assets/rustify_ios.png" -resize "$1x$1" -strip -define png:color-type=2 "$APP/$2.png"
+        convert "$src" -resize "$1x$1" -strip -define png:color-type=2 "$APP/$2.png"
     fi
 }
 icon 120 AppIcon60x60@2x
@@ -38,6 +39,17 @@ icon 180 AppIcon60x60@3x
 icon 76 AppIcon76x76~ipad
 icon 152 AppIcon76x76@2x~ipad
 icon 167 AppIcon83.5x83.5@2x~ipad
+# Alternate icons for the in-app icon colour themes.
+for alt in Green Sky Red OLED Pink; do
+    lower=$(printf %s "$alt" | tr '[:upper:]' '[:lower:]')
+    src="$ROOT/assets/rustify_ios_$lower.png"
+    test -f "$src" || continue
+    icon 120 "RustifyAlt${alt}60x60@2x" "$src"
+    icon 180 "RustifyAlt${alt}60x60@3x" "$src"
+    icon 76 "RustifyAlt${alt}76x76~ipad" "$src"
+    icon 152 "RustifyAlt${alt}76x76@2x~ipad" "$src"
+    icon 167 "RustifyAlt${alt}83.5x83.5@2x~ipad" "$src"
+done
 
 # Which SDK it was built with. Without one there is nothing to name.
 SDK=
@@ -108,6 +120,92 @@ cat > "$APP/Info.plist" <<PLIST
                 <string>AppIcon60x60</string>
                 <string>AppIcon76x76</string>
                 <string>AppIcon83.5x83.5</string>
+            </array>
+        </dict>
+    </dict>
+    <key>CFBundleAlternateIcons</key>
+    <dict>
+        <key>RustifyAltGreen</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltGreen60x60</string>
+            </array>
+        </dict>
+        <key>RustifyAltSky</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltSky60x60</string>
+            </array>
+        </dict>
+        <key>RustifyAltRed</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltRed60x60</string>
+            </array>
+        </dict>
+        <key>RustifyAltOLED</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltOLED60x60</string>
+            </array>
+        </dict>
+        <key>RustifyAltPink</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltPink60x60</string>
+            </array>
+        </dict>
+    </dict>
+    <key>CFBundleAlternateIcons~ipad</key>
+    <dict>
+        <key>RustifyAltGreen</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltGreen60x60</string>
+                <string>RustifyAltGreen76x76</string>
+                <string>RustifyAltGreen83.5x83.5</string>
+            </array>
+        </dict>
+        <key>RustifyAltSky</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltSky60x60</string>
+                <string>RustifyAltSky76x76</string>
+                <string>RustifyAltSky83.5x83.5</string>
+            </array>
+        </dict>
+        <key>RustifyAltRed</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltRed60x60</string>
+                <string>RustifyAltRed76x76</string>
+                <string>RustifyAltRed83.5x83.5</string>
+            </array>
+        </dict>
+        <key>RustifyAltOLED</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltOLED60x60</string>
+                <string>RustifyAltOLED76x76</string>
+                <string>RustifyAltOLED83.5x83.5</string>
+            </array>
+        </dict>
+        <key>RustifyAltPink</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>RustifyAltPink60x60</string>
+                <string>RustifyAltPink76x76</string>
+                <string>RustifyAltPink83.5x83.5</string>
             </array>
         </dict>
     </dict>

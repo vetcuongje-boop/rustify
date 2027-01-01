@@ -415,13 +415,21 @@ pub enum LibrarySort {
 impl LibrarySort {
     pub const ALL: [(Self, &'static str); 4] = [(Self::Recents, "Recents"), (Self::Added, "Recently added"), (Self::Name, "Alphabetical"), (Self::Creator, "Creator")];
 }
-/// Sizes of the interface, the same steps as in Spotify. The usual one is in the middle.
-const ZOOM: [f32; 7] = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3];
-/// Steps there are in either direction.
-pub const ZOOM_STEPS: i8 = 3;
-/// The factor `steps` away from the usual size.
+/// Sizes of the interface: half size up to nine tenths, with the
+/// default at the top step (step 2). Steps from the old 70%..130%
+/// scale migrate by size in `zoom_migrate`.
+const ZOOM: [f32; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
+/// Steps there are in either direction from the middle.
+pub const ZOOM_STEPS: i8 = 2;
+/// The factor `steps` away from the middle of the range.
 pub fn zoom(steps: i8) -> f32 {
     ZOOM[(ZOOM_STEPS + steps.clamp(-ZOOM_STEPS, ZOOM_STEPS)) as usize]
+}
+/// Maps a step of the old 70%..130% scale to the new 50%..90% one by
+/// its size (the old usual 100% lands on the new default 90%).
+pub fn zoom_migrate(old: i8) -> i8 {
+    let scale = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3][(old.clamp(-3, 3) + 3) as usize];
+    (((scale - 0.5) / 0.1).round() as i8).clamp(0, 4) - ZOOM_STEPS
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -551,10 +559,16 @@ pub struct Extras {
     /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
     #[serde(default)]
     pub fps_custom: u16,
-    /// Liquid-glass tint override (0 clear .. 0.5 milky); None keeps
+    /// Liquid-glass tint override (0 clear .. 0.65 milky); None keeps
     /// the skin default.
     #[serde(default)]
     pub glass_tint: Option<f32>,
+    /// App-icon colour theme (see `ICON_THEMES`); 0 is the gray look.
+    #[serde(default)]
+    pub icon_theme: u8,
+    /// The zoom steps have been migrated to the 50%..90% scale once.
+    #[serde(default)]
+    pub zoom_v2: bool,
     /// Playback speed in percent (100 is normal). 0 in old files also
     /// means normal, so no migration is needed.
     #[serde(default)]

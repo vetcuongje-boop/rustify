@@ -216,10 +216,10 @@ impl Desk {
             self.mute()
         }
     }
-    /// Makes the interface a step larger or smaller, or with 0 as large as usual.
+    /// Makes the interface a step larger or smaller, or with 0 back at the default size.
     pub fn rescale(&mut self, ctx: &mut Context, by: i8) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
-        let next = if by == 0 { 0 } else { (now + by).clamp(-ZOOM_STEPS, ZOOM_STEPS) };
+        let next = if by == 0 { ZOOM_STEPS } else { (now + by).clamp(-ZOOM_STEPS, ZOOM_STEPS) };
         let room = ctx.screen.size() * (zoom(now) / zoom(next));
         // A tiled window can be smaller than the smallest one. The usual size and less still fit it.
         if by > 0 && next > 0 && (room.x < MIN_SIZE.0 || room.y < MIN_SIZE.1) {
@@ -345,8 +345,13 @@ impl Desk {
         let show_news = self.begin(ctx);
         css::set_skin(self.extra.skin.unwrap_or_default());
         self.look.tint = self.extra.glass_tint.unwrap_or(0.14);
+        // The glass slider drives tint and blur together, so clear is
+        // really clear and every glass surface follows at once.
+        self.look.blur = self.look.blur0 * (0.45 + self.look.tint * 3.4).clamp(0.45, 2.0);
         self.look.apply(ctx);
-        css::apply_to_context(ctx, ACCENT);
+        let (theme_hex, theme_oled_on, _) = ICON_THEMES[(self.extra.icon_theme as usize).min(5)];
+        set_icon_theme(theme_hex, theme_oled_on);
+        css::apply_to_context(ctx, accent_color());
         self.v.phone = phone::fits(ctx.screen);
         if cfg!(target_os = "ios") && !self.extra.orientation_applied {
             self.extra.orientation_applied = true;
@@ -359,14 +364,14 @@ impl Desk {
             self.look.row = self.look.row.max(56.);
             if css::spotify() {
                 let all = ctx.screen;
-                ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK))
+                ctx.background().fill(all, 0., (if theme_oled() { Color::BLACK } else { css::active().bg_top.unwrap_or(Color::BLACK) }))
             } else {
                 self.backdrop(ctx, g)
             }
             self.phone_layout(ctx)
         } else if css::spotify() {
             let all = ctx.screen;
-            ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+            ctx.background().fill(all, 0., (if theme_oled() { Color::BLACK } else { css::active().bg_top.unwrap_or(Color::BLACK) }));
             self.spotify_layout(ctx);
             self.mobile_tabs(ctx)
         } else {

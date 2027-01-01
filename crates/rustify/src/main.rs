@@ -141,7 +141,7 @@ impl Rustify {
             proxy: None,
             css: css::CssWatcher::new(css::default_css_path()),
             display: None,
-            stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
+            stored_zoom: stored.as_ref().map_or(0, |e| if e.zoom_v2 { e.zoom } else { zoom_migrate(e.zoom) }),
             stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
             stored_skin: stored.as_ref().and_then(|e| e.skin),
             stored_interval: stored.as_ref().and_then(|e| e.frame_interval()),

@@ -249,6 +249,9 @@ pub enum HostCommand {
     /// Ask the host to rotate the window (iOS only): 0 follows the device,
     /// 1 is portrait, 2 is landscape.
     SetOrientation(u32),
+    /// Switch the app icon to an alternate bundled under this name
+    /// (iOS only), or back to the primary one for `None`.
+    SetAppIcon(Option<String>),
     /// Close the window and end [`run`](crate::run).
     Close,
     /// Hide the window. The app keeps running and can show it again.

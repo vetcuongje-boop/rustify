@@ -750,7 +750,7 @@
  "YouTube": "YouTube",
  "Couldn't load this video": "Không tải được video này",
  "Searching YouTube…": "Đang tìm trên YouTube…",
-  "Glass transparency": "Glass transparency",
+  "Glass transparency": "Độ trong của kính",
   "Light": "Light",
   "Milky": "Milky",
   "Frosted": "Frosted",
@@ -760,5 +760,15 @@
   "Motion & power saver": "Tiết kiệm chuyển động & pin",
   "Mild": "Nhẹ",
   "Medium": "Vừa",
-  "Strong": "Mạnh"
+  "Strong": "Mạnh",
+  "Choose music files": "Chọn tệp nhạc",
+  "Fullscreen": "Toàn màn hình",
+  "App icon": "Biểu tượng ứng dụng",
+  "Gray": "Xám",
+  "Green": "Xanh lá",
+  "Sky": "Xanh trời",
+  "Red": "Đỏ",
+  "Pink": "Hồng",
+  "OLED": "OLED",
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + và Ctrl − đổi ở mọi nơi, Ctrl 0 về mức mặc định."
 }

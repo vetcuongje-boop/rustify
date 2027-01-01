@@ -750,7 +750,7 @@
  "YouTube": "YouTube",
  "Couldn't load this video": "Не удалось загрузить это видео",
  "Searching YouTube…": "Поиск на YouTube…",
-  "Glass transparency": "Glass transparency",
+  "Glass transparency": "Прозрачность стекла",
   "Light": "Light",
   "Milky": "Milky",
   "Frosted": "Frosted",
@@ -760,5 +760,15 @@
   "Motion & power saver": "Экономия движения и энергии",
   "Mild": "Лёгкий",
   "Medium": "Средний",
-  "Strong": "Сильный"
+  "Strong": "Сильный",
+  "Choose music files": "Выбрать музыкальные файлы",
+  "Fullscreen": "Во весь экран",
+  "App icon": "Значок приложения",
+  "Gray": "Серый",
+  "Green": "Зелёный",
+  "Sky": "Небесный",
+  "Red": "Красный",
+  "Pink": "Розовый",
+  "OLED": "OLED",
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + и Ctrl − меняют везде, Ctrl 0 возвращает стандарт."
 }
