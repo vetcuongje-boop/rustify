@@ -1209,34 +1209,19 @@ impl Desk {
             self.save()
         }
         let b = self.setting(ui, tr("Glass transparency"));
-        let mut glass = match self.extra.glass_tint {
-            Some(v) if v < 0.04 => 0,
-            Some(v) if v < 0.11 => 1,
-            Some(v) if v < 0.2 => 2,
-            Some(v) if v < 0.36 => 3,
-            Some(_) => 4,
-            None => 2,
-        };
-        let glass_labels = [
-            tr("Crystal"),
-            tr("Light"),
-            tr("Default"),
-            tr("Milky"),
-            tr("Frosted"),
-        ];
+        let mut tint = self.extra.glass_tint.unwrap_or(0.14);
         if ui
             .in_rect("glass-tint", b, |ui| {
-                ui.add(Segmented::new(&mut glass, &glass_labels).width(b.width()))
+                ui.add(
+                    Slider::new(&mut tint, 0.0..=0.5)
+                        .width(b.width())
+                        .tint(WHITE)
+                        .track_color(Color::white(0.18)),
+                )
             })
             .changed()
         {
-            self.extra.glass_tint = match glass {
-                0 => Some(0.),
-                1 => Some(0.08),
-                3 => Some(0.28),
-                4 => Some(0.45),
-                _ => None,
-            };
+            self.extra.glass_tint = Some(tint);
             self.save();
         }
         let b = self.setting(ui, tr("Artwork quality"));
@@ -1327,20 +1312,32 @@ impl Desk {
                 tr("Landscape uses the window layout; portrait uses the phone layout."),
             );
         }
-        if self.setting_switch(ui, tr("Energy saver, 30 fps"), self.extra.eco) {
-            self.extra.eco ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Reduce quality"), self.extra.reduce_quality) {
-            self.extra.reduce_quality ^= true;
-            self.save()
+        // One saver control for the three gentle switches it replaces.
+        let saver_now = if self.extra.reduce_quality {
+            3
+        } else if self.extra.eco {
+            2
+        } else if self.extra.reduce {
+            1
+        } else {
+            0
+        };
+        let b = self.setting(ui, tr("Motion & power saver"));
+        let mut saver = saver_now;
+        let saver_labels = [tr("Off"), tr("Mild"), tr("Medium"), tr("Strong")];
+        if ui
+            .in_rect("saver", b, |ui| {
+                ui.add(Segmented::new(&mut saver, &saver_labels).width(b.width()))
+            })
+            .changed()
+        {
+            self.extra.reduce = saver >= 1;
+            self.extra.eco = saver >= 2;
+            self.extra.reduce_quality = saver >= 3;
+            self.save();
         }
         if self.setting_switch(ui, tr("Listening history"), !self.extra.no_history) {
             self.extra.no_history ^= true;
-            self.save()
-        }
-        if self.setting_switch(ui, tr("Reduce motion"), self.extra.reduce) {
-            self.extra.reduce ^= true;
             self.save()
         }
         if !self.v.phone && self.setting_switch(ui, tr("Library as covers only"), self.extra.compact) {

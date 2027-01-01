@@ -754,5 +754,11 @@
   "Light": "Light",
   "Milky": "Milky",
   "Frosted": "Frosted",
-  "Crystal": "Crystal"
+  "Crystal": "Crystal",
+  "Reduce quality": "Reducir calidad",
+  "Listening history": "Historial de escucha",
+  "Motion & power saver": "Ahorro de movimiento y batería",
+  "Mild": "Suave",
+  "Medium": "Medio",
+  "Strong": "Fuerte"
 }

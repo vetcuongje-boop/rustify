@@ -554,7 +554,8 @@ impl Desk {
         let mut auto = !manual;
         let amp = self.player.equalizer().preamp_db();
         let auto_label = tr("Auto preamp");
-        let x = 72. + ui.ctx.measure(auto_label, 14., Weight::Semibold).x;
+        let x = (72. + ui.ctx.measure(auto_label, 14., Weight::Semibold).x)
+            .min((b.width() - 74.).max(150.));
         text(ui, sub(b, 60., 0., x - 60., 36.), auto_label, 14., Weight::Semibold, WHITE);
         if switch(ui, "auto-preamp", sub(b, 0., 0., x - 8., 36.), &mut auto, auto_label) {
             if auto {
@@ -564,7 +565,7 @@ impl Desk {
             self.extra.edited();
         }
         let mut value = self.extra.eq_preamp.unwrap_or(amp);
-        text(ui, sub(b, x, 0., 68., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
+        text(ui, sub(b, x + 2., 0., 64., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
         if manual {
             let a = if narrow { sub(b, 0., 38., w, 32.) } else { sub(b, x + 68., 2., (w - x - 174.).min(320.), 32.) };
             let r = ui.in_rect("eq-trim", a, |ui| {
@@ -578,7 +579,7 @@ impl Desk {
             }
         }
         // The switch says it too where there is no room.
-        if self.extra.eq_enabled || !tiny {
+        if x + 170. <= b.width() && (self.extra.eq_enabled || !tiny) {
             right(
                 ui,
                 sub(b, w - 98., 0., 98., 36.),
@@ -721,8 +722,11 @@ impl Desk {
                 n.label(tr(label)).numeric(v as f64, min as f64, max as f64, Some(((max - min) / 20.) as f64));
             }
             held |= r.held;
-            // The knob: a disc, two end stops and a needle.
-            let norm = ((v - min) / (max - min)).clamp(0., 1.);
+            // The knob: a disc, two end stops and a needle. The needle
+            // springs to its value, so preset hops land softly.
+            let norm = ui
+                .ctx
+                .animate(id.with("show"), ((v - min) / (max - min)).clamp(0., 1.), Tuning::new(0.20, 0.92));
             let ang = (-135f32 + 270. * norm).to_radians();
             let c = vec2(cx + 16., ky + 21.);
             let mut p = ui.painter();

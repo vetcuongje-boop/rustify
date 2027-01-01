@@ -1095,7 +1095,7 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
     ui.painter().fill(a.shrink(d), Corner::Capsule, Color::white(0.09 + 0.07 * h).lerp(text_color(), t));
-    center(ui, a, s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
+    center(ui, a.shrink2(vec2(9., 0.)), s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
 }
 

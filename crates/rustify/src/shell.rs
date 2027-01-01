@@ -21,7 +21,8 @@ const ZOOM_NEEDS_ROOM: &str = "Make the window larger to zoom in further.";
 /// Width of the library when its edge is dragged to `w`, with `room` for it. `None` folds it: there
 /// is nothing between covers and names, so it goes to the closest.
 fn shelf_at(w: f32, room: f32) -> Option<f32> {
-    (w > (RAIL + SHELF_MIN) * 0.5).then(|| w.clamp(SHELF_MIN, room.max(SHELF_MIN)))
+    let min = if MOBILE { 190. } else { SHELF_MIN };
+    (w > (RAIL + min) * 0.5).then(|| w.clamp(min, room.max(min)))
 }
 
 impl Desk {
@@ -388,7 +389,7 @@ impl Desk {
         if side_open {
             self.v.last_pane = self.v.pane;
         }
-        let most = s.width() - 3. * gap - 2. * GUTTER - PAGE_MIN;
+        let most = s.width() - 3. * gap - 2. * GUTTER - if MOBILE { 0. } else { PAGE_MIN };
         let (edge, room) = self.fit_library(ctx, most, side_open);
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
         let fold = slide(ctx, "library-fold", self.v.rail);
@@ -409,8 +410,16 @@ impl Desk {
 
         let h = s.bottom() - top - gap;
         let w = lerp(self.library_width(room), RAIL, fold);
-        let shelf = rect(gap - (w + gap) * away, top, w, h);
-        let inspector = rect(s.right() - (t.side + gap) * pane, top, t.side, h);
+        // On a phone the floating tab pill owns the bottom strip, so
+        // the side panels end above it instead of sliding underneath.
+        let pill_zone = if MOBILE {
+            phone::mobile_under(s.width(), gap) + 58. + 12.
+        } else {
+            0.
+        };
+        let side_h = (h - pill_zone).max(180.);
+        let shelf = rect(gap - (w + gap) * away, top, w, side_h);
+        let inspector = rect(s.right() - (t.side + gap) * pane, top, t.side, side_h);
         let area = Rect { min: vec2(shelf.right() + gap, s.top()), max: vec2(inspector.left() - gap, s.bottom()) };
         let page = area.shrink2(vec2(GUTTER, 0.));
 
@@ -474,9 +483,12 @@ impl Desk {
     /// side panel is open. Returns its edge, unless that is stuck, and the room there is for it.
     pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side_open: bool) -> (Option<Response>, f32) {
         let room = most - if side_open { self.look.side + self.look.gap } else { 0. };
+        // A phone shelf may open narrower than a window's: the page
+        // simply gives up the room, and the edge stays draggable.
+        let shelf_min = if MOBILE { 190. } else { SHELF_MIN };
         // Zoom leaves the smallest window a hair short of its size.
-        let fits = room > SHELF_MIN - 0.5;
-        self.v.library_stuck = most <= SHELF_MIN - 0.5;
+        let fits = room > shelf_min - 0.5;
+        self.v.library_stuck = most <= shelf_min - 0.5;
         // What is opened by hand in a narrow window folds again with the next wide one.
         self.v.library_narrow = ctx.screen.width() < if side_open { NARROW_WITH_PANE } else { NARROW };
         self.v.library_open &= self.v.library_narrow;
@@ -487,7 +499,8 @@ impl Desk {
     /// Width of the library when it is open.
     pub fn library_width(&self, room: f32) -> f32 {
         let w = if self.extra.library_width > 0. { self.extra.library_width } else { self.look.side };
-        w.clamp(SHELF_MIN, room.max(SHELF_MIN))
+        let min = if MOBILE { 190. } else { SHELF_MIN };
+        w.clamp(min, room.max(min))
     }
     /// Resizes the library while its edge is held, or with the arrow keys. A press without a drag
     /// opens a folded one.
@@ -536,7 +549,8 @@ impl Desk {
     /// The gap between the library and the page. It shows a line while it can be dragged.
     pub fn library_edge(&mut self, ctx: &mut Context, shelf: Rect, r: Option<Response>, room: f32) {
         let gap = self.look.gap;
-        let a = rect(shelf.right() - 4., shelf.top(), gap + 4., shelf.height());
+        let grab = gap + if MOBILE { 18. } else { 4. };
+        let a = rect(shelf.right() - 4., shelf.top(), grab, shelf.height());
         self.v.library_edge = if r.is_some() { a } else { Rect::default() };
         let Some(r) = r else { return };
         let layer = ctx.layer(r.id, Order::Bar);

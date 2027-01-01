@@ -22,6 +22,19 @@ pub fn fits(screen: Rect) -> bool {
     cfg!(feature = "lab") && (screen.width() < WIDEST || screen.height() < 540.)
 }
 
+/// How much the bottom bars of the wide layout take above the
+/// safe-area bottom, so the floating tab pill can sit right above
+/// the player bar (shared with the shell's side panels).
+pub fn mobile_under(width: f32, gap: f32) -> f32 {
+    if css::spotify() {
+        spotify::BAR
+    } else if width < 700. {
+        104. + gap
+    } else {
+        76. + gap
+    }
+}
+
 impl Desk {
     pub fn phone_layout(&mut self, ctx: &mut Context) {
         let (s, safe, flat) = (ctx.screen, ctx.safe, css::spotify());
@@ -280,30 +293,30 @@ impl Desk {
     /// the tabs — the glass lens follows the finger, and letting go
     /// lands on the tab under it. A plain tap works too.
     pub fn mobile_tabs(&mut self, ctx: &mut Context) {
-        if !MOBILE || self.v.phone || self.v.expanded {
+        if !MOBILE || self.v.phone {
             return;
         }
         let s = ctx.safe;
-        if ctx.screen.bottom() - s.bottom() > 120. {
-            return; // the keyboard is up
+        // Slides away under the keyboard and the big player instead
+        // of vanishing in one frame.
+        let id = Id::new("tab-pill");
+        let want = ctx.screen.bottom() - s.bottom() <= 120. && !self.v.expanded;
+        let p = ctx.animate_bool(id.with("show"), want, Tuning::SMOOTH);
+        if p < 0.01 && !want {
+            return;
         }
-        let under = if css::spotify() {
-            spotify::BAR
-        } else if s.width() < 700. {
-            104. + self.look.gap
-        } else {
-            76. + self.look.gap
-        };
+        let under = mobile_under(s.width(), self.look.gap);
         let w = (s.width() - 32.).clamp(240., 340.).min((s.width() - 16.).max(120.));
         let h = 58.;
         let bottom = s.bottom() - under - 12.;
+        let drop = (1. - p) * 72.;
         let rect = Rect {
-            min: vec2(s.center().x - w * 0.5, bottom - h),
-            max: vec2(s.center().x + w * 0.5, bottom),
+            min: vec2(s.center().x - w * 0.5, bottom - h + drop),
+            max: vec2(s.center().x + w * 0.5, bottom + drop),
         };
-        let id = Id::new("tab-pill");
         let layer = ctx.layer(id, rust_glass::context::Order::Bar);
         let mut ui = Ui::new(ctx, layer, id, rect);
+        ui.opacity = p;
         let r = ui.interact(id.with("hit"), rect, Sense::Drag);
         let tabs: [(Icon, &str, Route); 3] = [
             (Icon::Home, "Home", Route::home()),
@@ -320,7 +333,7 @@ impl Desk {
             })
             .unwrap_or(0);
         let tw = rect.width() / 3.;
-        let dragging = r.held && r.pointer.is_some();
+        let dragging = want && r.held && r.pointer.is_some();
         let target = if dragging {
             r.pointer
                 .unwrap()
@@ -343,26 +356,24 @@ impl Desk {
         let lens_i = (((self.v.tab_lens_x - rect.left()) / tw).floor() as usize).min(2);
         if css::spotify() {
             let mut p = ui.painter();
-            p.fill(rect, Corner::Capsule, Color::hex(0x232323).alpha(0.94));
-            p.stroke(rect, Corner::Capsule, 1., Color::white(0.08));
+            p.fill(rect, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
+            p.stroke(rect, Corner::Capsule, 1., Color::white(0.10));
         } else {
             let mut m = ui.ctx.theme.thick;
             m.blur = self.look.blur;
+            m.dark_range = (0.02, 0.12);
             let mut g = Glass::new(rect, Corner::Capsule, m);
             let _ = ui.ctx.prepare_glass(id, &mut g, true);
             ui.painter().glass(&g);
         }
         {
-            let lw = tw * if dragging { 1.14 } else { 1.02 };
+            let lw = tw * if dragging { 1.22 } else { 1.02 };
             let lens = Rect::from_center_size(
                 vec2(self.v.tab_lens_x, rect.center().y),
                 vec2(lw, rect.height() - 12.),
             );
-            ui.painter().fill(
-                lens,
-                Corner::Capsule,
-                Color::white(if css::spotify() { 0.13 } else { 0.20 }),
-            );
+            let (hi, lo) = if css::spotify() { (0.27, 0.15) } else { (0.34, 0.18) };
+            ui.painter().gradient(lens, Corner::Capsule, Color::white(hi), Color::white(lo), vec2(0., 1.));
         }
         for (n, (icon, label, _)) in tabs.iter().enumerate() {
             let cx = rect.left() + (n as f32 + 0.5) * tw;
@@ -379,7 +390,7 @@ impl Desk {
                 c,
             );
         }
-        if r.released {
+        if r.released && want && p > 0.5 {
             // The pointer may already be gone on the release frame; the
             // lens centre is where the finger last showed itself.
             let px = r.pointer.map_or(self.v.tab_lens_x, |p| p.x);
