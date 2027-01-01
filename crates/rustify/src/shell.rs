@@ -490,11 +490,12 @@ impl Desk {
                 let drect = Rect::from_center_size(vec2(bar.right() - 41., bar.center().y), vec2(dside, dside));
                 let id = Id::new("player-disc");
                 let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+                let now = ctx.time;
                 let mut ui = Ui::new(ctx, layer, id, drect);
                 ui.opacity = (1. - expand) * lang_alpha * self.v.bar_shrink;
                 let r = ui.interact(id, drect, Sense::Drag);
                 if r.pressed || r.held {
-                    self.v.bar_touch_at = ctx.time;
+                    self.v.bar_touch_at = now;
                 }
                 self.player_disc(&mut ui, drect);
             }
@@ -630,6 +631,7 @@ impl Desk {
         let a = Rect::from_center_size(vec2(s.left() + self.look.gap + 29., cy), vec2(58., 58.));
         let id = Id::new("rail-disc");
         let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+        let now = ctx.time;
         let mut ui = Ui::new(ctx, layer, id, a);
         let r = ui.interact(id, a, Sense::Drag);
         if r.pressed {
@@ -637,10 +639,10 @@ impl Desk {
                 self.v.rail_drag_y0 = p.y;
                 self.v.rail_drag_x0 = p.x;
             }
-            self.v.rail_touch_at = ctx.time;
+            self.v.rail_touch_at = now;
         }
         if r.held {
-            self.v.rail_touch_at = ctx.time;
+            self.v.rail_touch_at = now;
             if let Some(p) = r.pointer {
                 self.v.rail_disc_y = p.y;
             }
@@ -661,7 +663,7 @@ impl Desk {
             ui.painter().glass(&g);
         }
         let c = a.center();
-        let a0 = ctx.time as f32 * 0.9;
+        let a0 = now as f32 * 0.9;
         for i in 0..3 {
             let start = a0 + i as f32 * std::f32::consts::TAU / 3.;
             ui.painter().arc(c, 19., 2.6, start, 1.45, Color::white(0.55), Color::white(0.12));
