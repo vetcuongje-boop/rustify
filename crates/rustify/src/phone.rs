@@ -371,7 +371,7 @@ impl Desk {
             ui.painter().icon(vec2(cx, rect.center().y - 9.), 20., *icon, c);
             let cell = sub(rect, n as f32 * tw, 0., tw, rect.height());
             center(
-                ui,
+                &mut ui,
                 sub(cell, 0., rect.height() * 0.5 + 3., tw, 15.),
                 tr(label),
                 10.,

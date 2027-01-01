@@ -24,6 +24,10 @@ fn speed_label(pct: u16) -> &'static str {
     }
 }
 
+pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
+    let x = ((time - start) / duration).clamp(0., 1.) as f32;
+    1. - (1. - x).powi(3) * (1. + 3. * x)
+}
 fn device_icon(kind: connect::DeviceKind) -> Icon {
     use connect::DeviceKind as K;
     match kind {
