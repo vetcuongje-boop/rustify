@@ -128,7 +128,29 @@ fn parse_track(data: &[u8], start: usize, end: usize) -> Option<VideoTrack> {
             let entry_payload = entry_at + 8;
             let entry_end = entry_at + size;
             if size >= 86 {
-                if let Some(config) = child(data, entry_payload + 78, entry_end, b"avcC") {
+                // The compressor name (1 length byte + up to 31 padded),
+                // depth and pre_defined sit between the fixed header and
+                // the child boxes: files from YouTube carry the full
+                // 32-byte name, so avcC begins at +114, while muxers with
+                // a short name put it right after the 78-byte header.
+                let found = child(data, entry_payload + 114, entry_end, b"avcC")
+                    .or_else(|| child(data, entry_payload + 78, entry_end, b"avcC"))
+                    .or_else(|| {
+                    // Last resort: the first well-formed avcC box header
+                    // in the entry.
+                    let mut at = entry_payload + 78;
+                    while at + 8 <= entry_end {
+                        if data.get(at + 4..at + 8) == Some(b"avcC") {
+                            let bs = read_u32(data, at).unwrap_or(0) as usize;
+                            if bs >= 15 && at + bs <= entry_end {
+                                return child(data, at, entry_end, b"avcC");
+                            }
+                        }
+                        at += 1;
+                    }
+                    None
+                });
+                if let Some(config) = found {
                     avcc = Some(data[config.payload..config.end].to_vec());
                     break;
                 }
@@ -453,5 +475,107 @@ mod tests {
         let mut short = include_bytes!("../tests/fixtures/canvas_tiny.mp4").to_vec();
         short.truncate(200);
         assert!(decode(&short, 288, 512, 20.).is_none());
+    }
+}
+
+
+/// A streaming decode session over one MP4: frames decode in order
+/// as the watch position advances, and the decoder restarts when the
+/// watcher seeks back. Frames are NV12 at the requested size, like
+/// `decode` produces for Canvas clips.
+pub(crate) struct FrameSession {
+    data: Arc<Vec<u8>>,
+    track: VideoTrack,
+    length_size: usize,
+    decoder: OrderedDecoder<i64>,
+    start: i64,
+    sample: usize,
+    current: Option<(i64, Arc<Vec<u8>>)>,
+    pending: Option<(i64, Arc<Vec<u8>>)>,
+    done: bool,
+}
+
+impl FrameSession {
+    pub fn open(data: Arc<Vec<u8>>) -> Option<Self> {
+        let track = video_track(&data)?;
+        let length_size = parse_avcc_config(&track.avcc).ok()?.length_size;
+        let mut s = Self {
+            start: track.samples.first().map_or(0, |s| s.pts),
+            data,
+            track,
+            length_size,
+            decoder: OrderedDecoder::new(),
+            sample: 0,
+            current: None,
+            pending: None,
+            done: false,
+        };
+        s.restart();
+        Some(s)
+    }
+
+    fn restart(&mut self) {
+        self.decoder = OrderedDecoder::new();
+        self.sample = 0;
+        self.current = None;
+        self.pending = None;
+        self.done = false;
+        if let Ok(config) = parse_avcc_config(&self.track.avcc) {
+            for nal in config.sps_nals.iter().chain(config.pps_nals.iter()) {
+                let _ = self.decoder.decode_nal_with_meta(nal, 0);
+            }
+        }
+    }
+
+    fn next_frame(&mut self, vw: usize, vh: usize) -> Option<(i64, Arc<Vec<u8>>)> {
+        while self.sample < self.track.samples.len() {
+            let (off, size, pts) = {
+                let s = &self.track.samples[self.sample];
+                (s.offset, s.size, s.pts)
+            };
+            self.sample += 1;
+            let bytes = self.data.get(off..off + size)?;
+            for nal in parse_avcc(bytes, self.length_size) {
+                if let Ok(frames) = self.decoder.decode_nal_with_meta(&nal, pts) {
+                    for (frame, fpts) in frames {
+                        if let Some(nv12) = scale(&frame, vw, vh) {
+                            return Some((fpts, Arc::new(nv12)));
+                        }
+                    }
+                }
+            }
+        }
+        if !self.done {
+            self.done = true;
+            for (frame, fpts) in self.decoder.flush_with_meta() {
+                if let Some(nv12) = scale(&frame, vw, vh) {
+                    return Some((fpts, Arc::new(nv12)));
+                }
+            }
+        }
+        None
+    }
+
+    /// The NV12 frame showing at `secs` into the clip.
+    pub fn frame_at(&mut self, secs: f64, vw: usize, vh: usize) -> Option<Arc<Vec<u8>>> {
+        let target = self.start + (secs * self.track.timescale as f64) as i64;
+        let back = self.current.as_ref().is_some_and(|(p, _)| target < *p);
+        if back {
+            self.restart();
+        }
+        loop {
+            if let Some((pts, _)) = &self.pending {
+                if *pts > target {
+                    break;
+                }
+                self.current = self.pending.take();
+                continue;
+            }
+            match self.next_frame(vw, vh) {
+                Some(f) => self.pending = Some(f),
+                None => break,
+            }
+        }
+        self.current.as_ref().map(|(_, f)| f.clone())
     }
 }

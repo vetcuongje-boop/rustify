@@ -20,7 +20,10 @@ impl Desk {
 
     pub fn start_download(&mut self, ctx: &mut Context, uri: &str) {
         let uri = canonical_uri(uri);
-        if !uri.starts_with("spotify:playlist:") && uri != LIKED {
+        let downloadable = uri.starts_with("spotify:playlist:")
+            || uri.starts_with("spotify:album:")
+            || uri == LIKED;
+        if !downloadable {
             return;
         }
         if self.is_downloaded(&uri) {
@@ -32,6 +35,7 @@ impl Desk {
         }
         let snapshot = match self.pages.get(&Route::item(&uri)).map(AsRef::as_ref) {
             Some(Page::List(l)) => Some(OfflinePlaylist::from(l)),
+            Some(Page::Album(a)) => Some(OfflinePlaylist::from_album(a)),
             _ => None,
         };
         let title = snapshot.as_ref().map(|p| p.title.clone()).unwrap_or_default();

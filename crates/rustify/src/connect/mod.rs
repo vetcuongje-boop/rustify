@@ -75,7 +75,7 @@ pub(super) fn device_name() -> &'static str {
                 return host.to_owned();
             }
         }
-        "PC".to_owned()
+        if cfg!(target_os = "ios") { "iPhone" } else { "PC" }.to_owned()
     })
 }
 
@@ -83,7 +83,7 @@ fn device(id: &str, volume: f32) -> DeviceInfo {
     DeviceInfo {
         name: device_name().into(),
         device_id: id.into(),
-        device_type: DeviceType::COMPUTER.into(),
+        device_type: if cfg!(target_os = "ios") { DeviceType::SMARTPHONE } else { DeviceType::COMPUTER }.into(),
         device_software_version: rustify_core::client::SPOTIFY_DESKTOP_VERSION.into(),
         spirc_version: "3.2.6".into(),
         volume: (volume.clamp(0., 1.) * 65535.).round() as u32,
@@ -215,7 +215,7 @@ impl DeviceView {
     }
     pub fn subtitle(&self) -> String {
         if self.is_self {
-            return tr("This computer").into();
+            return tr(crate::THIS_DEVICE).into();
         }
         if self.is_offline {
             return tr("Offline").into();

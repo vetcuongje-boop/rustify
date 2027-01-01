@@ -1,0 +1,124 @@
+name: iOS
+
+on:
+  push:
+    branches:
+      - main
+      - "arena/**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Build with Xcode on a Mac, too
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+
+jobs:
+  ipa:
+    name: IPA
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm imagemagick zip
+      - name: Build
+        run: |
+          set -o pipefail
+          scripts/ios/build-linux.sh 2>&1 | tee build.log
+      - name: Package
+        run: |
+          set -o pipefail
+          BUILD=${{ github.run_number }} scripts/package-ios.sh 2>&1 | tee -a build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-ios
+          path: dist/ios/*.ipa
+          if-no-files-found: error
+      - name: Checksums
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist/ios && sha256sum *.ipa > ../../SHA256SUMS.txt && cd ../..
+          # The desktop Release workflow may publish assets for the same
+          # tag: keep every checksum line in one file, newest per name.
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release download "${{ github.ref_name }}" --pattern SHA256SUMS.txt --dir .existing >/dev/null 2>&1 || true
+            if [ -f .existing/SHA256SUMS.txt ]; then
+              { cat .existing/SHA256SUMS.txt; cat SHA256SUMS.txt; } \
+                | awk '{f=$2; sub(/^\*/,"",f); seen[f]=$0} END { for (k in seen) print seen[k] }' \
+                | sort -k2 > SHA256SUMS.merged
+              mv SHA256SUMS.merged SHA256SUMS.txt
+            fi
+            gh release delete-asset "${{ github.ref_name }}" SHA256SUMS.txt --yes >/dev/null 2>&1 || true
+          fi
+      - name: Publish release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/ios/*.ipa
+            SHA256SUMS.txt
+      - name: Report errors
+        if: failure()
+        run: |
+          { grep -o "undefined symbol: .*" build.log || true; } | sort -u > undefined.log
+          if [ -s undefined.log ]; then
+              python3 .github/report.py undefined.log symbols
+          else
+              python3 .github/report.py build.log ios
+          fi
+
+  # The same with the SDK of Apple. By hand only, because GitHub does not lend a Mac to every account.
+  mac:
+    name: IPA with Xcode
+    if: inputs.mac
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: |
+          set -o pipefail
+          cargo build --locked --release --target aarch64-apple-ios -p rustify 2>&1 | tee build.log
+      - name: Package
+        run: |
+          set -o pipefail
+          BUILD=${{ github.run_number }} scripts/package-ios.sh 2>&1 | tee -a build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rustify-ios-xcode
+          path: dist/ios/*.ipa
+          if-no-files-found: error
+      - name: Report errors
+        if: failure()
+        run: python3 .github/report.py build.log mac

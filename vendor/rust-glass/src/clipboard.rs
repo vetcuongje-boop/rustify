@@ -1,11 +1,17 @@
+#[cfg(not(target_os = "ios"))]
 use winit::event_loop::ActiveEventLoop;
 
+#[cfg(target_os = "ios")]
+pub(crate) use crate::ios::Clipboard;
+
+#[cfg(not(target_os = "ios"))]
 pub(crate) enum Clipboard {
     System(arboard::Clipboard),
     #[cfg(target_os = "linux")]
     Wayland(smithay_clipboard::Clipboard),
 }
 
+#[cfg(not(target_os = "ios"))]
 impl Clipboard {
     pub fn new(el: &ActiveEventLoop) -> Option<Self> {
         #[cfg(target_os = "linux")]

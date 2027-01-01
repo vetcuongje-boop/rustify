@@ -656,7 +656,14 @@ impl SpClient {
             });
         }
         crate::playplay::preload();
-        let files = self.audio_files_for_track(track_uri).await?;
+        // The manifest request and the client-token request are independent
+        // round trips; run them together instead of one after the other.
+        let (files_res, _token_res) = tokio::join!(
+            self.audio_files_for_track(track_uri),
+            self.client_token_cached()
+        );
+        let _ = &_token_res;
+        let files = files_res?;
         let quality = audio_quality();
         let mut candidates: Vec<&AudioFileEntry> = files
             .iter()

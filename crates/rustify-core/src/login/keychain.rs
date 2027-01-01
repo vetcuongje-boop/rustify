@@ -101,7 +101,7 @@ fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Zeroizin
             if raw.len() != KEY_LEN {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "macOS Keychain session key has unexpected length",
+                    "Keychain session key has unexpected length",
                 ));
             }
             let mut key = Zeroizing::new([0u8; KEY_LEN]);
@@ -110,7 +110,7 @@ fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Zeroizin
         }
         Err(err) if err.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
         Err(err) => Err(io::Error::other(format!(
-            "macOS Keychain read error ({}): {err}",
+            "Keychain read error ({}): {err}",
             err.code()
         ))),
     }
@@ -119,7 +119,7 @@ fn read_keychain_key(service: &str, account: &str) -> io::Result<Option<Zeroizin
 fn store_keychain_key(service: &str, account: &str, key: &[u8; KEY_LEN]) -> io::Result<()> {
     set_generic_password(service, account, key).map_err(|err| {
         io::Error::other(format!(
-            "macOS Keychain write error ({}): {err}",
+            "Keychain write error ({}): {err}",
             err.code()
         ))
     })
@@ -143,7 +143,7 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
     if !create_if_missing {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "macOS Keychain session key not found",
+            "Keychain session key not found",
         ));
     }
     let key = generate_key()?;
@@ -169,7 +169,7 @@ fn load_key(create_if_missing: bool) -> io::Result<Zeroizing<[u8; KEY_LEN]>> {
         if !create_if_missing {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "macOS Keychain session key not found",
+                "Keychain session key not found",
             ));
         }
         let key = generate_key()?;

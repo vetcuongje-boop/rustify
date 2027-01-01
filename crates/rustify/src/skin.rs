@@ -15,10 +15,10 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
             p.fill(at(34., 2.5, 4., 4.), Corner::Capsule, Color::hex(0x2a2a2a));
             p.fill(at(2., 9., 20., 40.), 3., panel);
             p.fill(at(24., 9., 74., 40.), 3., panel);
-            p.gradient(at(24., 9., 74., 22.), 3., Color::hex(0x3f6db5), panel, vec2(0., 1.));
-            p.fill(at(28., 13., 13., 13.), 2., Color::hex(0x8fb4e8));
+            p.gradient(at(24., 9., 74., 22.), 3., Color::hex(0x4c4c4c), panel, vec2(0., 1.));
+            p.fill(at(28., 13., 13., 13.), 2., Color::hex(0x9a9a9a));
             p.fill(at(44., 19., 30., 5.), 2., Color::WHITE);
-            p.fill(at(28., 29., 5., 5.), Corner::Capsule, Color::hex(0x1ed760));
+            p.fill(at(28., 29., 5., 5.), Corner::Capsule, Color::hex(0x8a8a8a));
             for n in 0..3 {
                 p.fill(at(28., 37. + n as f32 * 4., 40., 1.4), 1., line);
             }
@@ -28,13 +28,13 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
             }
             p.fill(at(36., 55.5, 28., 1.), 1., line);
             p.fill(at(48., 50.7, 3.6, 3.6), Corner::Capsule, Color::WHITE);
-            p.fill(at(3., 51., 6., 6.), 1.5, Color::hex(0x8fb4e8));
+            p.fill(at(3., 51., 6., 6.), 1.5, Color::hex(0x9a9a9a));
         }
         Skin::Glass => {
             let glass = Color::white(0.15);
-            p.gradient(a, 6., Color::hex(0x6d55b8), Color::hex(0x1b1a3a), vec2(0.4, 1.));
+            p.gradient(a, 6., Color::hex(0x484848), Color::hex(0x161616), vec2(0.4, 1.));
             p.fill(at(3., 4., 22., 51.), 5., glass);
-            p.fill(at(30., 7., 13., 13.), 3., Color::hex(0xe7beff));
+            p.fill(at(30., 7., 13., 13.), 3., Color::hex(0xd4d4d4));
             p.fill(at(46., 9., 28., 4.), 2., Color::WHITE);
             for n in 0..5 {
                 p.fill(at(30., 24. + n as f32 * 4.4, 50., 1.4), 1., line);
@@ -42,14 +42,15 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
                 p.fill(at(13., 10.8 + n as f32 * 8., 9., 1.4), 1., line);
             }
             p.fill(at(34., 45., 58., 9.), Corner::Capsule, Color::white(0.24));
-            p.fill(at(36., 46.5, 6., 6.), 2., Color::hex(0xe7beff));
+            p.fill(at(36., 46.5, 6., 6.), 2., Color::hex(0xd4d4d4));
             p.fill(at(60., 46.8, 5.4, 5.4), Corner::Capsule, Color::WHITE);
         }
     }
 }
 /// How tall [`cards`] are when they get `w`.
 pub fn cards_height(w: f32) -> f32 {
-    ((w - 16.) * 0.5 - 24.) * 0.6 + 102.
+    // The words below the picture take more lines where there is less room.
+    ((w - 16.) * 0.5 - 24.) * 0.6 + if w < 480. { 118. } else { 102. }
 }
 /// Both versions next to each other. Returns the one that was pressed.
 pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
@@ -68,7 +69,7 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
             Skin::Glass => tr("Blurred glass over the artwork."),
         };
         text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
-        let l = clamp(ui, what, 13., Weight::Regular, w - 28., 2);
+        let l = clamp(ui, what, 13., Weight::Regular, w - 28., if a.width() < 480. { 3 } else { 2 });
         ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
         if r.clicked() {
             picked = Some(skin)
@@ -78,13 +79,13 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
 }
 /// The first thing a new listener sees.
 pub fn choose(ctx: &mut Context) -> Option<Skin> {
-    let s = ctx.screen;
-    let w = (s.width() - 64.).min(820.);
+    let s = ctx.safe;
+    let w = (s.width() - if s.width() < 600. { 32. } else { 64. }).min(820.);
     let h = cards_height(w);
     let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
     region(ctx, "choose-skin", area, |ui| {
-        center(ui, sub(area, 0., 0., w, 44.), tr("How should Rustify look?"), 32., Weight::Bold, WHITE);
-        center(ui, sub(area, 0., 48., w, 24.), tr("You can switch at any time in Settings."), 15., Weight::Regular, MUTED);
+        center_whole(ui, sub(area, 0., 0., w, 44.), tr("How should Rustify look?"), 32., Weight::Bold, WHITE);
+        center_whole(ui, sub(area, 0., 48., w, 24.), tr("You can switch at any time in Settings."), 15., Weight::Regular, MUTED);
         cards(ui, sub(area, 0., 104., w, h), None)
     })
 }

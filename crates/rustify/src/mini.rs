@@ -806,7 +806,7 @@ impl Desk {
     pub fn can_mini_player(&self) -> bool {
         // Mini mode follows any track already present in the normal player.
         // Leave provider loading/selection to the existing main player.
-        !self.v.fullscreen && (self.audio.now_playing.is_some() || self.route==Route::Files)
+        !MOBILE && !self.v.phone && !self.v.fullscreen && (self.audio.now_playing.is_some() || self.route==Route::Files)
     }
     fn mini_caps(&self)->Caps {
         let has_track=self.audio.now_playing.is_some();

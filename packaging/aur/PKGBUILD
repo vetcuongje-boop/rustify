@@ -1,6 +1,6 @@
 # Maintainer: Davidonchik <davidonchik@users.noreply.github.com>
 pkgname=rustify
-pkgver=0.1.8
+pkgver=0.1.9
 pkgrel=1
 pkgdesc="Independent Spotify client with Liquid Glass UI"
 arch=('x86_64')
@@ -14,7 +14,7 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
         'io.github.davidonchik.Rustify.metainfo.xml')
 sha256sums=('be8eadb2cf87aecf7c590eeabde5114e77e932bef3607e8d340ec4b405572501'
             '123fbd3242d1f1f2962da90a5d649b754a04ae1f5bc36d94493d784870ec8a5a'
-            'b9ad206afa818aefdef6d1ed25c762e9b66a14ecb116296e96817ac3bfabfd76')
+            '93c6d9dcaa8453cd2edc3bd8f8dc36e1dfd9a59151dfbeceefbc042ddc89aa55')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

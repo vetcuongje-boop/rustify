@@ -161,6 +161,65 @@ impl Movie {
         }
     }
 }
+/// The picture of the watch page: the video's MP4 decoded in step
+/// with the sound position into one reused NV12 texture.
+#[derive(Default)]
+pub struct WatchVideo {
+    id: String,
+    /// The video whose sound was started, so it starts only once.
+    pub started: String,
+    // The streaming decoder lives in `canvas_codec`, which the
+    // Windows build (outside tests) does not carry; there the watch
+    // page keeps showing the thumbnail.
+    #[cfg(not(windows))]
+    session: Option<super::canvas_codec::FrameSession>,
+    #[cfg(windows)]
+    session: Option<()>,
+    tex: Option<ImageId>,
+    shown_ms: u64,
+}
+impl WatchVideo {
+    pub fn has_picture(&self) -> bool {
+        self.tex.is_some()
+    }
+    /// Draws the frame showing at `position_ms` inside `a`.
+    pub fn draw(&mut self, ui: &mut Ui, a: Rect, page: &VideoPage, position_ms: u64) {
+        if self.id != page.id {
+            if let Some(id) = self.tex.take() {
+                ui.ctx.remove_image(id);
+            }
+            self.id = page.id.clone();
+            #[cfg(not(windows))]
+            {
+                self.session = super::canvas_codec::FrameSession::open(page.mp4.clone());
+            }
+            self.shown_ms = u64::MAX;
+        }
+        #[cfg(not(windows))]
+        {
+            let due = self.tex.is_none() || position_ms.abs_diff(self.shown_ms) >= 34;
+            if due {
+                let frame = self
+                    .session
+                    .as_mut()
+                    .and_then(|s| s.frame_at(position_ms as f64 / 1000., 480, 270));
+                if let Some(frame) = frame {
+                    self.tex = ui.ctx.upload_nv12(self.tex, 480, 270, frame);
+                    self.shown_ms = position_ms;
+                }
+            }
+            let Some(id) = self.tex else { return };
+            let mut p = ui.painter();
+            let mask = p.add_mask(a, 12., false, Default::default());
+            p.with_mask(mask, |p| p.video_nv12(a, id, 480, 270));
+        }
+        #[cfg(windows)]
+        {
+            let _ = (ui, a, page, position_ms);
+        }
+    }
+}
+
 fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> f32 {
     if let Some(seek) = seek {
         return seek.clamp(0., 1.);
@@ -450,6 +509,30 @@ impl Desk {
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
         self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
     }
+    /// The player bar melted into a disc: the cover, turning arcs
+    /// and the play state. Touch it and the bar grows back.
+    pub fn player_disc(&mut self, ui: &mut Ui, a: Rect) {
+        if css::spotify() {
+            ui.painter().fill(a, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
+            ui.painter().stroke(a, Corner::Capsule, 1., Color::white(0.10));
+        } else {
+            let mut g = Glass::new(a, Corner::Capsule, ui.ctx.theme.thick);
+            let _ = ui.ctx.prepare_glass(ui.make_id("player-disc-glass"), &mut g, true);
+            ui.painter().glass(&g);
+        }
+        if let Some(t) = self.audio.now_playing.clone() {
+            self.cover(ui, a.shrink(2.), &t.art, true, Icon::Music);
+        }
+        let c = a.center();
+        let a0 = ui.ctx.time as f32 * 0.9;
+        let mut p = ui.painter();
+        for i in 0..3 {
+            let start = a0 + i as f32 * std::f32::consts::TAU / 3.;
+            p.arc(c, a.width() * 0.36, 2.6, start, 1.45, Color::white(0.55), Color::white(0.12));
+        }
+        p.fill(Rect::from_center_size(c, vec2(24., 24.)), Corner::Capsule, Color::black(0.5));
+        p.icon(c, 13., if self.audio.is_playing() { Icon::Pause } else { Icon::Play }, Color::WHITE);
+    }
     /// Title over artists for the current track. Without one it offers Liked Songs.
     pub fn track_line(&mut self, ui: &mut Ui, a: Rect, size: f32) {
         self.track_line_with(ui, a, size, None, false)
@@ -587,7 +670,10 @@ impl Desk {
     /// Shuffle, previous, play, next, repeat around `mid`. `k` scales the buttons.
     pub fn transport(&mut self, ui: &mut Ui, mid: Vec2, k: f32) {
         let a = self.audio.clone();
-        if play_in(ui, "play", Rect::from_center_size(mid, Vec2::splat(44. * k)), a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
+        // The buttons sit still now — no bounce, no swirl.
+        let swirl = |_i: f32| Vec2::ZERO;
+        let play_rect = Rect::from_center_size(mid + swirl(0.), Vec2::splat(44. * k));
+        if play_in(ui, "play", play_rect, a.is_playing(), a.audio_loading || self.v.pending_play.is_some(), true) {
             self.toggle()
         }
         // The DJ decides the order of its set, and its speech can be skipped.
@@ -600,18 +686,21 @@ impl Desk {
             RepeatMode::Track => (Icon::RepeatOne, tr("Repeating this song")),
         };
         let flat = css::spotify();
-        for (dx, i, label, on, shown) in [
+        for (n, (dx, i, label, on, shown)) in [
             (-104f32, Icon::Shuffle, tr("Shuffle"), a.shuffle, !dj),
             (-54., Icon::Backward, tr("Previous"), false, true),
             (54., Icon::Forward, tr("Next"), false, true),
             (104., repeat, repeats, !dj && a.repeat != RepeatMode::Off, !dj || speaks),
-        ] {
+        ].into_iter().enumerate() {
             let drawn = match i {
                 Icon::Backward if flat => Icon::SkipBack,
                 Icon::Forward if flat => Icon::SkipForward,
                 i => i,
             };
-            if shown && icon(ui, dx as i32, Rect::from_center_size(mid + vec2(dx * k, 0.), Vec2::splat(38. * k)), drawn, label, on) {
+            let rect = Rect::from_center_size(mid + vec2(dx * k, 0.) + swirl(n as f32 + 1.), Vec2::splat(38. * k));
+            if shown {
+                }
+            if shown && icon(ui, dx as i32, rect, drawn, label, on) {
                 match i {
                     Icon::Shuffle => self.toggle_shuffle_active(),
                     Icon::Backward => self.skip(-1),
@@ -714,7 +803,7 @@ impl Desk {
         // Another device may not tell what it plays from. The label is then a phrase already.
         let on_device = tf("Playing on {device}", &[("device", "")]);
         if label.starts_with(&on_device)
-            || (*label == tr("This computer"))
+            || (*label == tr(THIS_DEVICE))
             || (*label == tr("Connect"))
         {
             label.clone()
@@ -775,7 +864,7 @@ impl Desk {
                     close = true
                 }
             }
-            if self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
+            if !MOBILE && self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Photo).checked(self.extra.canvas)).clicked() {
                 self.extra.canvas ^= true;
                 self.save()
             }
@@ -786,7 +875,7 @@ impl Desk {
                 close = true
             }
             let label = if self.v.fullscreen { tr("Leave full screen") } else { tr("Full screen") };
-            if ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
+            if !self.v.phone && !MOBILE && ui.add(MenuItem::new(label).icon(Icon::ArrowsOut).shortcut("F11")).clicked() {
                 self.full_screen();
                 close = true
             }
@@ -821,7 +910,8 @@ impl Desk {
         let w = a.width() - 44.;
         if let Some(at) = tabs.iter().position(|p| *p == pane) {
             let mut n = at;
-            let tab_labels = [tr("Queue tab"), tr("Lyrics tab"), tr("Details tab")];
+            // The key says that it is a tab, for the translators. English has no other text for it.
+            let tab_labels = ["Queue tab", "Lyrics tab", "Details tab"].map(|key| tr(key).trim_end_matches(" tab"));
             let natural: f32 = tab_labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
             let scale = (w / natural.max(1.)).min(1.);
             ui.in_rect("tabs", sub(a, 0., 1., w, 34.), |ui| {
@@ -831,12 +921,24 @@ impl Desk {
                 self.v.pane = tabs[n]
             }
         } else {
-            text(ui, sub(a, 4., 0., w, 36.), if pane == Pane::Connect { tr("Devices") } else { tr("Audio output") }, 17., Weight::Bold, WHITE)
+            text(
+                ui,
+                sub(a, 4., 0., w, 36.),
+                match pane {
+                    Pane::Connect => tr("Devices"),
+                    Pane::Equalizer => tr("Equalizer"),
+                    _ => tr("Audio output"),
+                },
+                17.,
+                Weight::Bold,
+                WHITE,
+            )
         }
         if icon(ui, "close", sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Close panel"), false) {
             self.v.pane = Pane::None
         }
         match pane {
+            Pane::Equalizer => ScrollArea::new().id("eq-scroll").show(ui, |ui| self.equalizer(ui)),
             Pane::Queue => self.queue(ui),
             Pane::Details => self.details(ui),
             Pane::Connect => self.connect_pane(ui),

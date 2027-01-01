@@ -16,6 +16,7 @@ pub enum Route {
     Profile,
     Lyrics(String),
     User(String),
+    Video(String),
 }
 impl Route {
     pub fn home() -> Self {
@@ -91,6 +92,33 @@ impl Route {
     }
 }
 
+/// One YouTube video in search results and on the watch page.
+#[derive(Clone, Debug)]
+pub struct YtVideo {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub length: String,
+    pub views: String,
+    pub thumb: ImageSet,
+}
+/// A loaded watch page: metadata, the downloaded MP4, related videos.
+#[derive(Clone)]
+pub struct VideoPage {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub views: String,
+    pub duration_ms: u64,
+    pub thumb: ImageSet,
+    pub related: Vec<YtVideo>,
+    pub mp4: Arc<Vec<u8>>,
+    /// Local-files URI sounding the downloaded MP4, empty when the
+    /// copy could not be saved (the picture still plays).
+    pub local_uri: String,
+    pub error: String,
+}
+
 #[derive(Clone)]
 pub enum Page {
     Home(HomeData),
@@ -108,6 +136,7 @@ pub enum Page {
     Profile(actions::UserProfile),
     Lyrics(lyrics::Lyrics),
     User(UserProfileView),
+    Video(VideoPage),
 }
 impl Page {
     pub fn playback(&self) -> Option<(&str, &str, &[Track])> {
@@ -203,7 +232,20 @@ pub enum Pane {
     Lyrics,
     Connect,
     AudioOutput,
+    Equalizer,
     Details,
+}
+
+/// A finger travelling across the artwork: where it started, how far it
+/// has come, and when. Turns a swipe into a skip or a scrub.
+#[derive(Clone, Copy, Default)]
+pub struct ArtSwipe {
+    pub active: bool,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub at: f64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Transition {
@@ -264,6 +306,38 @@ impl FpsLimit {
             Self::Fps60 => Some(std::time::Duration::from_micros(16_666)),
             Self::Fps90 => Some(std::time::Duration::from_micros(11_111)),
             Self::Adaptive => None,
+        }
+    }
+}
+/// The frame rate a custom limit may ask for. Below 10 the interface steps
+/// too hard to stay usable; above 120 no phone display follows anyway, so
+/// a higher ask would only spin the event loop against the display refresh.
+pub const FPS_MIN: u16 = 10;
+pub const FPS_MAX: u16 = 120;
+/// Time between frames at `fps` frames per second, clamped to the range above.
+pub fn fps_interval(fps: u16) -> std::time::Duration {
+    std::time::Duration::from_nanos(1_000_000_000 / u64::from(fps.clamp(FPS_MIN, FPS_MAX)))
+}
+/// Which way up the phone is held. Landscape gets the window layout because
+/// the phone layout is picked by width, and a turned phone is wide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Orientation {
+    #[default]
+    Auto,
+    Portrait,
+    Landscape,
+}
+
+impl Orientation {
+    pub const ALL: [Orientation; 3] = [Orientation::Auto, Orientation::Portrait, Orientation::Landscape];
+
+    /// The mode numbers the host asks the system for: 0 follows the device,
+    /// 1 is portrait, 2 is landscape.
+    pub fn mode(self) -> u32 {
+        match self {
+            Orientation::Auto => 0,
+            Orientation::Portrait => 1,
+            Orientation::Landscape => 2,
         }
     }
 }
@@ -341,13 +415,21 @@ pub enum LibrarySort {
 impl LibrarySort {
     pub const ALL: [(Self, &'static str); 4] = [(Self::Recents, "Recents"), (Self::Added, "Recently added"), (Self::Name, "Alphabetical"), (Self::Creator, "Creator")];
 }
-/// Sizes of the interface, the same steps as in Spotify. The usual one is in the middle.
-const ZOOM: [f32; 7] = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3];
-/// Steps there are in either direction.
-pub const ZOOM_STEPS: i8 = 3;
-/// The factor `steps` away from the usual size.
+/// Sizes of the interface: half size up to nine tenths, with the
+/// default at the top step (step 2). Steps from the old 70%..130%
+/// scale migrate by size in `zoom_migrate`.
+const ZOOM: [f32; 5] = [0.5, 0.6, 0.7, 0.8, 0.9];
+/// Steps there are in either direction from the middle.
+pub const ZOOM_STEPS: i8 = 2;
+/// The factor `steps` away from the middle of the range.
 pub fn zoom(steps: i8) -> f32 {
     ZOOM[(ZOOM_STEPS + steps.clamp(-ZOOM_STEPS, ZOOM_STEPS)) as usize]
+}
+/// Maps a step of the old 70%..130% scale to the new 50%..90% one by
+/// its size (the old usual 100% lands on the new default 90%).
+pub fn zoom_migrate(old: i8) -> i8 {
+    let scale: f32 = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3][(old.clamp(-3, 3) + 3) as usize];
+    (((scale - 0.5) / 0.1).round() as i8).clamp(0, 4) - ZOOM_STEPS
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -465,7 +547,45 @@ pub struct Extras {
     /// Steps larger or smaller than usual, for [`zoom`].
     pub zoom: i8,
     pub eco: bool,
+    /// Manual "reduce quality": Low glass quality on demand instead of the
+    /// automatic step-down. Off keeps full quality.
+    #[serde(default)]
+    pub reduce_quality: bool,
+    /// Do not save what the listener plays into the local listening
+    /// history. Existing entries stay until removed.
+    #[serde(default)]
+    pub no_history: bool,
     pub fps_limit: FpsLimit,
+    /// A frame rate picked on the custom slider, 10 to 120. 0 keeps the preset above.
+    #[serde(default)]
+    pub fps_custom: u16,
+    /// Liquid-glass tint override (0 clear .. 0.65 milky); None keeps
+    /// the skin default.
+    #[serde(default)]
+    pub glass_tint: Option<f32>,
+    /// App-icon colour theme (see `ICON_THEMES`); 0 is the gray look.
+    #[serde(default)]
+    pub icon_theme: u8,
+    /// The phone tab pill never melts into its idle disc.
+    #[serde(default)]
+    pub tab_disc_off: bool,
+    /// The zoom steps have been migrated to the 50%..90% scale once.
+    #[serde(default)]
+    pub zoom_v2: bool,
+    /// Playback speed in percent (100 is normal). 0 in old files also
+    /// means normal, so no migration is needed.
+    #[serde(default)]
+    pub speed: u16,
+    /// Auto tempo: the processor widens its stretch window away from
+    /// normal speed instead of applying the chosen tempo raw.
+    #[serde(default)]
+    pub speed_auto: bool,
+    /// Which way up the phone is held, on a phone.
+    #[serde(default)]
+    pub orientation: Orientation,
+    /// The saved orientation has been handed to the host this run.
+    #[serde(skip_serializing)]
+    pub orientation_applied: bool,
     pub close_behavior: CloseBehavior,
     pub plain: bool,
     pub output: Option<String>,
@@ -511,6 +631,15 @@ pub struct Extras {
         deserialize_with = "crate::equalizer::deserialize_effect_index"
     )]
     pub eq_effect: u8,
+    /// Chained effects by index, in click order, at most six.
+    /// Empty falls back to the legacy single `eq_effect`.
+    #[serde(default)]
+    pub eq_chain: Vec<u8>,
+    /// Effect knob values by effect index, three per effect; 0 is
+    /// untouched and reads back as the knob's own default. A vec so
+    /// older two-knob files still load (see `Extras::fx_value`).
+    #[serde(default)]
+    pub eq_fx: Vec<f32>,
     pub eq_saved: Vec<(String, equalizer::Curve)>,
     pub eq_devices: HashMap<String, equalizer::Profile>,
     pub eq_name: Option<String>,
@@ -557,6 +686,10 @@ pub const EQ_PRESETS: &[(&str, [f32; EQ_BANDS])] = &[
     ("Vocal Booster", [-1.0, -2.0, 0.0, 3.0, 3.0, 2.0]),
 ];
 impl Extras {
+    /// Playback speed in percent; 0 (old files) is normal speed.
+    pub fn speed_percent(&self) -> u16 {
+        if self.speed == 0 { 100 } else { self.speed }
+    }
     /// Rich Presence is on by default now that Rustify ships a built-in Discord
     /// application. Existing configs predate the marker and migrate once;
     /// turning the toggle off afterwards is preserved.
@@ -567,6 +700,17 @@ impl Extras {
         self.discord_migrated = true;
         self.discord = true;
         true
+    }
+    /// The frame limit that is in force: energy saver wins, then a custom
+    /// rate from the slider, then the preset. `None` follows the display.
+    pub fn frame_interval(&self) -> Option<std::time::Duration> {
+        if self.eco {
+            Some(std::time::Duration::from_micros(33_333))
+        } else if self.fps_custom > 0 {
+            Some(fps_interval(self.fps_custom))
+        } else {
+            self.fps_limit.interval()
+        }
     }
     pub fn toggle_mute(&mut self, current: f32) -> f32 {
         if current > 0.0 {
@@ -590,6 +734,10 @@ pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
 pub struct View {
     pub eq: equalizer::Editor,
+    pub splash_at: f64,
+    pub splash_img: Option<ImageId>,
+    pub splash_tried: bool,
+    pub splash_done: bool,
     pub plan: String,
     pub market: String,
     pub edit_when_ready: Option<String>,
@@ -601,6 +749,10 @@ pub struct View {
     pub mini_artwork: mini::MiniArtwork,
     pub mini_lyrics: mini::MiniLyricsCache,
     pub recent_start: Option<(String, f64)>,
+    /// Track URIs already warmed by the visible-rows prefetch, and the list
+    /// they belong to. Cleared when the list changes.
+    pub prefetched: std::collections::HashSet<String>,
+    pub prefetch_route: String,
     pub past: Vec<Route>,
     pub forward: Vec<Route>,
     pub entered: f64,
@@ -628,6 +780,8 @@ pub struct View {
     /// The list that played last, and since when which ones did. Spotify learns that later.
     pub library_last: String,
     pub library_played: HashMap<String, String>,
+    /// The window has the layout of a phone.
+    pub phone: bool,
     /// The library shows covers only.
     pub rail: bool,
     /// The window is narrow enough to fold the library by itself, and the listener opened it.
@@ -707,6 +861,13 @@ pub struct View {
     pub rendering_old: bool,
     pub search_history_open: bool,
     pub search_rect: Rect,
+    /// Recent-searches panel as last drawn, for tap-outside dismissal.
+    pub recent_panel: Rect,
+    pub recent_shown: bool,
+    /// When the keyboard was last dismissed by hand (Done, tap outside,
+    /// or the keyboard button); the search field does not grab focus
+    /// back right after.
+    pub kb_hide_at: f64,
     pub history_searches: Vec<RecentItem>,
     pub history_loading: bool,
     pub history_at: f64,
@@ -746,6 +907,41 @@ pub struct View {
     pub connect_active: Option<connect::DeviceView>,
     pub connect_prev_active: Option<connect::DeviceView>,
     pub connect_switch_at: f64,
+    /// Whether the keyboard was up last phone-layout frame, so a
+    /// stale keyboard inset cannot hide the bars on its own.
+    pub kb_up: bool,
+    /// Liquid pill tab-bar lens centre (absolute x) and its clock.
+    pub tab_lens_x: f32,
+    pub tab_lens_at: f64,
+    /// Lens spring velocity, last pill touch, and how far the pill
+    /// has melted into its idle disc (0 pill .. 1 disc).
+    pub tab_lens_v: f32,
+    pub tab_touch_at: f64,
+    pub tab_shrink: f32,
+    pub tab_want: bool,
+    /// Idle-disc state of the player bar and the library shelf:
+    /// last touches, melt amounts, and the shelf disc's parking spot.
+    pub bar_touch_at: f64,
+    pub bar_shrink: f32,
+    pub rail_disc: bool,
+    pub rail_disc_y: f32,
+    pub rail_touch_at: f64,
+    pub rail_pull_y: f32,
+    pub rail_pointer_y: f32,
+    pub rail_drag_y0: f32,
+    pub rail_drag_x0: f32,
+    /// Music drop-folder watch: last check, last signature, and
+    /// whether the running scan stays quiet (no toast).
+    pub music_at: f64,
+    pub music_seen: u64,
+    pub music_quiet: bool,
+    /// The YouTube half of the combined search, keyed by the query
+    /// it belongs to.
+    pub yt_query: String,
+    pub yt_results: Vec<YtVideo>,
+    pub yt_loading: bool,
+    pub yt_liked: HashSet<String>,
+    pub yt_seek: Option<f32>,
 }
 /// An endless list on the search page.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1135,6 +1331,18 @@ mod tests {
             Some(std::time::Duration::from_micros(11_111))
         );
         assert_eq!(FpsLimit::Adaptive.interval(), None);
+        // No custom rate until the slider is touched, and the slider may not
+        // ask for more than a display can give or less than stays usable.
+        assert_eq!(extras.fps_custom, 0);
+        assert_eq!(extras.frame_interval(), None);
+        assert_eq!(fps_interval(120), std::time::Duration::from_nanos(8_333_333));
+        assert_eq!(fps_interval(1), fps_interval(FPS_MIN));
+        assert_eq!(fps_interval(500), fps_interval(FPS_MAX));
+        let mut custom = extras.clone();
+        custom.fps_custom = 144;
+        assert_eq!(custom.frame_interval(), Some(fps_interval(FPS_MAX)));
+        custom.eco = true;
+        assert_eq!(custom.frame_interval(), Some(std::time::Duration::from_micros(33_333)));
     }
     #[test]
     fn history() {

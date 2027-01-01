@@ -59,25 +59,25 @@ impl CustomTheme {
     /// Colors of the Spotify desktop app.
     fn spotify() -> Self {
         let gray = |hex| Some(Color::hex(hex));
-        let (green, clear) = (Some(Color::hex(0x1ed760)), Some(Color::TRANSPARENT));
+        let (green, clear) = (Some(Color::hex(0xd6d6d6)), Some(Color::TRANSPARENT));
         Self {
-            bg_top: gray(0),
-            bg_bottom: gray(0),
+            bg_top: gray(0x121212),
+            bg_bottom: gray(0x121212),
             bg_glow: clear,
             accent: green,
             text: gray(0xffffff),
             muted: gray(0xb3b3b3),
-            faint: gray(0x7c7c7c),
+            faint: gray(0x8a8a8a),
             ink: gray(0),
-            button_bg: gray(0x2a2a2a),
-            button_hover_bg: gray(0x3a3a3a),
+            button_bg: gray(0x2f2f2f),
+            button_hover_bg: gray(0x404040),
             button_border: clear,
             button_active_bg: gray(0xffffff),
             button_active_color: gray(0),
             play_bg: green,
             play_color: gray(0),
             icon_hover_bg: clear,
-            surface_bg: gray(0x1f1f1f),
+            surface_bg: gray(0x232323),
             surface_border: clear,
             ..Default::default()
         }
@@ -126,6 +126,11 @@ pub fn set_skin(skin: Skin) {
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
+    // With the glass version off, custom CSS may recolour but must not turn
+    // blur or transparency back on: off means no backdrop is captured.
+    if spotify() {
+        return;
+    }
     if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
         ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
     }
@@ -223,7 +228,7 @@ pub fn open_folder(path: &Path) {
         }
         let _ = open.spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     let _ = Command::new("xdg-open").arg(parent).spawn();
 }
 
@@ -265,7 +270,7 @@ pub fn open_file(path: &Path) {
     {
         let _ = std::process::Command::new("open").arg(path).spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios"))))]
     {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
     }

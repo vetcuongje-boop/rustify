@@ -1,15 +1,42 @@
 use super::*;
 use rust_glass::paint::Painter;
 use std::{borrow::Cow, hash::Hash};
-pub const WHITE: Color = Color::hex(0xfaf9ff);
-pub const MUTED: Color = Color::hex(0xb9b7cb);
-pub const FAINT: Color = Color::hex(0x9896af);
-pub const ACCENT: Color = Color::hex(0xc0adff);
-pub const INK: Color = Color::hex(0x1b1033);
-pub const PINK: Color = Color::hex(0xff83ac);
-pub const SPOTIFY_GREEN: Color = Color::hex(0x1ed760);
+pub const WHITE: Color = Color::hex(0xfafafa);
+pub const MUTED: Color = Color::hex(0xb9b9b9);
+pub const FAINT: Color = Color::hex(0x989898);
+pub const ACCENT: Color = Color::hex(0xd6d6d6);
+pub const INK: Color = Color::hex(0x141414);
+pub const PINK: Color = Color::hex(0xe91429);
+pub const SPOTIFY_GREEN: Color = Color::hex(0xbdbdbd);
+/// App-icon themes: (accent hex, pure-black OLED surfaces, alternate
+/// icon name). Index 0 is the plain gray look; the whole accent
+/// follows the chosen icon.
+pub const ICON_THEMES: [(u32, bool, Option<&'static str>); 6] = [
+    (0, false, None),
+    (0x1ed760, false, Some("RustifyAltGreen")),
+    (0x39b8e8, false, Some("RustifyAltSky")),
+    (0xef4444, false, Some("RustifyAltRed")),
+    (0xffffff, true, Some("RustifyAltOLED")),
+    (0xf472b6, false, Some("RustifyAltPink")),
+];
+static THEME_HEX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static THEME_OLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Points the accent (and, for OLED, the background) at the chosen
+/// icon theme. Called each frame from the shell.
+pub fn set_icon_theme(hex: u32, oled: bool) {
+    THEME_HEX.store(hex, std::sync::atomic::Ordering::Relaxed);
+    THEME_OLED.store(oled, std::sync::atomic::Ordering::Relaxed);
+}
+/// Whether the OLED theme (pure black surfaces) is active.
+pub fn theme_oled() -> bool {
+    THEME_OLED.load(std::sync::atomic::Ordering::Relaxed)
+}
 pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
+    let hex = THEME_HEX.load(std::sync::atomic::Ordering::Relaxed);
+    if hex != 0 {
+        return Color::hex(hex);
+    }
     css::active().accent.unwrap_or(ACCENT)
 }
 pub fn text_color() -> Color {
@@ -31,6 +58,9 @@ pub fn ink_color() -> Color {
 pub struct Look {
     /// Blur radius of glass.
     pub blur: f32,
+    /// The blur radius the skin shipped with; the glass slider scales
+    /// `blur` from this base, so it cannot drift frame by frame.
+    pub blur0: f32,
     /// How milky glass is, from 0 to 1.
     pub tint: f32,
     /// Brightest the artwork behind text may get, from 0 to 255. 54 keeps grey text at 4.5:1,
@@ -51,21 +81,52 @@ pub struct Look {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { blur: 28., tint: 0.22, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
+        Self { blur: 28., blur0: 28., tint: 0.14, light: 54., radius: 26., gap: 12., side: 304., row: 48., card: 168., space: 18. }
     }
 }
 impl Look {
     pub fn of(skin: Skin) -> Self {
         match skin {
             Skin::Glass => Self::default(),
-            Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
+            // Turning the glass version off turns it off: no blur radius is
+            // carried over, so nothing downstream can quietly keep paying
+            // for backdrop capture and blur passes.
+            Skin::Spotify => Self { blur: 0., blur0: 0., tint: 0., radius: 8., gap: 8., side: 320., row: 56., card: 172., space: 24., ..Self::default() },
         }
     }
     pub fn apply(&self, ctx: &mut Context) {
         ctx.theme.thick.blur = self.blur;
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
-        ctx.theme.flat = css::spotify().then_some(Color::hex(0x282828));
+        ctx.theme.flat = css::spotify().then_some(Color::hex(0x242424));
+        ctx.theme.reduce_transparency = css::spotify();
+        // iOS 26 and later draw their own liquid glass with a deeper curved
+        // edge, colour separation at the rim and a longer wobble. The same
+        // passes can bend further there: absolute values from the presets,
+        // so applying this every frame cannot compound them. Below iOS 26
+        // the presets stay as they are.
+        #[cfg(target_os = "ios")]
+        if !css::spotify() && rust_glass::os_major() >= 26 {
+            let (thick, regular) = (Material::THICK, Material::REGULAR);
+            ctx.theme.thick = Material {
+                refraction: thick.refraction * 1.35,
+                depth: thick.depth * 1.25,
+                dispersion: 0.22,
+                liquidity: 0.75,
+                rim: thick.rim * 1.15,
+                ..thick
+            };
+            ctx.theme.thick.blur = self.blur;
+            ctx.theme.regular = Material {
+                refraction: regular.refraction * 1.35,
+                depth: regular.depth * 1.25,
+                dispersion: 0.22,
+                liquidity: 0.75,
+                rim: regular.rim * 1.15,
+                ..regular
+            };
+            ctx.theme.regular.blur = self.blur * 0.75;
+        }
     }
 }
 pub fn glow(ctx: &mut Context) -> ImageId {
@@ -84,12 +145,16 @@ pub fn background(ctx: &mut Context, g: ImageId, color: u32) {
 pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
     let s = ctx.screen;
     let (w, h) = (s.width(), s.height());
-    let (hue, sat, _) = Color::hex(color).to_hsv();
-    let c = Color::from_hsv(hue, sat.max(0.52), 0.84);
+    // The glow keeps the artwork's brightness but drops its colour:
+    // the whole app lives in gray and black now.
+    let arr = Color::hex(color).to_array();
+    let lum = (0.2126 * arr[0] + 0.7152 * arr[1] + 0.0722 * arr[2]).clamp(0.18, 0.8);
+    let c = Color::from_hsv(0., 0., lum);
     let theme = css::active();
-    let top = theme.bg_top.unwrap_or(Color::hex(0x211c38));
-    let bottom = theme.bg_bottom.unwrap_or(Color::hex(0x090911));
-    let glow_col = theme.bg_glow.unwrap_or_else(|| c.fade(0.46));
+    let oled = theme_oled();
+    let top = if oled { Color::BLACK } else { theme.bg_top.unwrap_or(Color::hex(0x1a1a1a)) };
+    let bottom = if oled { Color::BLACK } else { theme.bg_bottom.unwrap_or(Color::hex(0x0a0a0a)) };
+    let glow_col = if oled { Color::TRANSPARENT } else { theme.bg_glow.unwrap_or_else(|| c.fade(0.25)) };
     let mut p = ctx.background();
     p.gradient(s.expand(bleed), 0., top, bottom, vec2(0.25, 1.));
     if glow_col.a > 0.001 {
@@ -105,9 +170,9 @@ pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
 pub fn welcome_panel(id: impl Hash, screen: Rect, t: f32, offset: f32) -> Panel {
     let area = Rect::from_center_size(
         screen.center() + vec2(0., offset + 15. * (1. - t)),
-        vec2(534., 422.),
+        vec2(534f32.min(screen.width() - 24.), 422.),
     );
-    Panel::new(id, area).corner(36.).padding(29.).presence(t)
+    Panel::new(id, area).corner(36.).padding(if area.width() < 500. { 20. } else { 29. }).presence(t)
 }
 
 pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bool) {
@@ -126,6 +191,9 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
     let mut p = ui.painter();
     for i in -19i32..=19 {
         let n = i.abs() as f32;
+        if n > 2. && 26. + 10. * n > w * 0.5 {
+            continue;
+        }
         let (x, width, height, alpha) = if n <= 2. {
             (i as f32 * 11., 7.8, [58., 39., 20.][n as usize], 1.)
         } else {
@@ -158,8 +226,8 @@ pub fn welcome_header(ui: &mut Ui, title: &str, subtitle: &str, t: f32, busy: bo
         );
     }
     drop(p);
-    center(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
-    center(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
+    center_whole(ui, sub(a, 0., 66., w, 38.), title, 30., Weight::Bold, WHITE);
+    center_whole(ui, sub(a, 0., 105., w, 24.), subtitle, 14., Weight::Medium, MUTED);
 }
 
 pub fn row(ui: &mut Ui, h: f32) -> Rect {
@@ -186,6 +254,41 @@ fn themed_text_color(c: Color) -> Color {
 }
 pub fn text(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), false)
+}
+/// Text in the middle of `a` that is not cut where it has no room. It wraps, and then it shrinks.
+pub fn center_whole(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
+    if ui.ctx.measure(s, size, weight).x <= a.width() {
+        return center(ui, a, s, size, weight, c);
+    }
+    // A long title is easier to read smaller than on two lines.
+    let one = (size * a.width() / ui.ctx.measure(s, size, weight).x).floor();
+    if one >= 14. && one >= size * 0.7 {
+        return center(ui, a, s, one, weight, c);
+    }
+    let mut size = if size > 20. { (size * 0.75).round() } else { size };
+    let lines = loop {
+        let mut lines: Vec<String> = vec![String::new()];
+        for word in s.split_whitespace() {
+            let last = lines.last().map_or("", String::as_str);
+            let longer = if last.is_empty() { word.to_string() } else { format!("{last} {word}") };
+            if last.is_empty() || ui.ctx.measure(&longer, size, weight).x <= a.width() {
+                if let Some(last) = lines.last_mut() {
+                    *last = longer
+                }
+            } else {
+                lines.push(word.into())
+            }
+        }
+        if lines.len() <= 2 || size <= 10. {
+            break lines;
+        }
+        size -= 1.
+    };
+    let line = size * 1.25;
+    let top = a.center().y - line * lines.len() as f32 * 0.5;
+    for (n, words) in lines.iter().enumerate() {
+        center(ui, rect(a.left(), top + line * n as f32, a.width(), line), words, size, weight, c)
+    }
 }
 pub fn center(ui: &mut Ui, a: Rect, s: &str, size: f32, weight: Weight, c: Color) {
     draw_text(ui, a, s, size, weight, themed_text_color(c), true)
@@ -959,7 +1062,8 @@ pub fn cells(ui: &mut Ui, n: usize, cols: usize, gap: Vec2, h: f32) -> Vec<(usiz
     let a = row(ui, (lines as f32 * (h + gap.y) - gap.y).max(0.));
     let w = (a.width() + gap.x) / cols as f32 - gap.x;
     let line = |y: f32| ((y - a.top()) / (h + gap.y)).max(0.);
-    let (first, last) = (line(ui.clip.top()).floor() as usize, line(ui.clip.bottom()).ceil() as usize);
+    let first = (line(ui.clip.top()).floor() as usize).saturating_sub(1);
+    let last = line(ui.clip.bottom()).ceil() as usize + 1;
     (first * cols..(last * cols).min(n))
         .map(|i| (i, sub(a, (i % cols) as f32 * (w + gap.x), (i / cols) as f32 * (h + gap.y), w, h)))
         .filter(|(_, b)| b.intersects(&ui.clip))
@@ -998,7 +1102,7 @@ pub fn clamp(ui: &mut Ui, s: &str, size: f32, weight: Weight, w: f32, lines: usi
 
 /// A message that is alone on its page does not stick to the top edge.
 pub fn lower(ui: &mut Ui) {
-    let h = ui.ctx.screen.height();
+    let h = ui.ctx.safe.height();
     ui.space((h * 0.16 / 4.).round() * 4.)
 }
 
@@ -1022,8 +1126,37 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
     ui.painter().fill(a.shrink(d), Corner::Capsule, Color::white(0.09 + 0.07 * h).lerp(text_color(), t));
-    center(ui, a, s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
+    center(ui, a.shrink2(vec2(9., 0.)), s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
+}
+
+/// The little keyboard button at a field's trailing edge, shown while the
+/// field is focused: one tap puts the on-screen keyboard away (touch has
+/// no Escape). `clear` shifts it left of the search clear button.
+/// Returns true when tapped.
+pub fn hide_keyboard_key(ui: &mut Ui, key: impl Hash, a: Rect, focused: bool, clear: bool) -> bool {
+    let shift = if clear { 36. } else { 0. };
+    let rect = sub(a, a.width() - 40. - shift, 3., 34., a.height() - 6.);
+    // The press that lands on this button can clear the field's focus
+    // before the frame draws (the button, not the field, is hovered),
+    // so the field then reports unfocused the whole tap long and a
+    // plain early return loses the tap. Latch last frame's focus by
+    // id and also answer a raw tap inside the rect, so the button
+    // works whichever widget wins the hit test.
+    let id = ui.make_id(&key);
+    let was: bool = ui.ctx.get(id);
+    if !focused && !was {
+        return false;
+    }
+    let (pointer, pressed, released, down) = {
+        let i = &ui.ctx.input;
+        (i.pointer, i.pressed, i.released, i.down)
+    };
+    let raw = pointer.is_some_and(|p| rect.expand(6.).contains(p)) && (pressed || released);
+    let clicked = icon(ui, key, rect, Icon::Keyboard, tr("Hide keyboard"), false);
+    let hit_now = clicked || raw;
+    ui.ctx.set(id, !hit_now && (focused || (was && down)));
+    hit_now
 }
 
 /// A tooltip to the right of `a`. Above it would cover the neighbor in the rail.
@@ -1044,9 +1177,9 @@ pub fn cover_radius(width: f32) -> f32 {
 /// Colors of a cover that is not there yet.
 fn placeholder(fallback: Icon) -> (u32, u32) {
     match fallback {
-        Icon::Heart => (0x6439ed, 0xe7beff),
+        Icon::Heart => (0x484848, 0x262626),
         _ if css::spotify() => (0x333333, 0x282828),
-        _ => (0x50496d, 0x211e32),
+        _ => (0x3c3c3c, 0x1d1d1d),
     }
 }
 pub fn folder_art(ui: &mut Ui, a: Rect) {
@@ -1108,7 +1241,54 @@ const MAX_ART_IMAGES: usize = 96;
 const MAX_PENDING_ART: usize = 16;
 /// Covers are kept no larger than this until one is shown larger. A power of two, because older
 /// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.
-pub const COVER_PX: u32 = 512;
+pub const COVER_PX: u32 = 384;
+static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static STARTUP_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static FIRST_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Marks process start; called first in `main`.
+pub fn note_launch() {
+    let _ = LAUNCH.set(std::time::Instant::now());
+}
+/// Seconds from process start to the first drawn frame (0 until known).
+pub fn startup_secs() -> f32 {
+    STARTUP_MS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.
+}
+fn launch_secs() -> f32 {
+    LAUNCH.get().map_or(0., |t| t.elapsed().as_secs_f32())
+}
+/// A brief branded splash on the first frames: the icon bars, the name
+/// and how long getting here took. Fades away by itself.
+pub fn splash(ctx: &mut Context) {
+    let first = FIRST_FRAME.load(std::sync::atomic::Ordering::Relaxed);
+    let first = if first == 0 {
+        let t = ctx.time as f32;
+        FIRST_FRAME.store(t.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        STARTUP_MS.store((launch_secs() * 1000.) as u32, std::sync::atomic::Ordering::Relaxed);
+        t
+    } else {
+        f32::from_bits(first)
+    };
+    let p = ((ctx.time as f32 - first) / 1.15).clamp(0., 1.);
+    if p >= 1. {
+        return;
+    }
+    ctx.request_repaint();
+    let fade = if p < 0.55 { 1. } else { 1. - (p - 0.55) / 0.45 };
+    let id = Id::new("splash");
+    let layer = ctx.layer(id, Order::Modal);
+    let s = ctx.screen;
+    let mut ui = Ui::new(ctx, layer, id, s);
+    ui.painter().fill(s, 0., Color::hex(0x0a0a0a).alpha(0.94 * fade));
+    let c = s.center();
+    let acc = accent_color();
+    for (i, f) in [0.45f32, 0.75, 1.0, 0.75, 0.45].iter().enumerate() {
+        let bx = c.x + (i as f32 - 2.) * 17.;
+        ui.painter().fill(Rect::from_center_size(vec2(bx, c.y), vec2(9., 44. * f)), Corner::Capsule, acc.alpha(fade));
+    }
+    center(&mut ui, Rect::from_center_size(vec2(c.x, c.y + 52.), vec2(320., 30.)), "Rustify", 26., Weight::Semibold, Color::WHITE.alpha(fade));
+    let ready = tf("Ready in {time}", &[("time", &format!("{:.2} s", startup_secs()))]);
+    center(&mut ui, Rect::from_center_size(vec2(c.x, c.y + 86.), vec2(320., 22.)), &ready, 14., Weight::Regular, muted_color().alpha(fade));
+}
 
 #[derive(Default)]
 pub struct Art {
@@ -1355,11 +1535,13 @@ impl Art {
         let solid_custom_bg = theme.has_custom_bg()
             && theme.bg_top.map_or(true, |c| c.a >= 0.99)
             && theme.bg_bottom.map_or(true, |c| c.a >= 0.99);
-        let wall_alpha = match theme.wallpaper_opacity {
+        let wall_alpha = if theme_oled() {
+            0.
+        } else { match theme.wallpaper_opacity {
             Some(op) => op.clamp(0., 1.),
             None if solid_custom_bg => 0.,
             None => 1.,
-        };
+        } };
         if theme.has_custom_bg()
             || self.wall.is_none()
             || (self.previous.is_none() && t < 1.)
@@ -1394,8 +1576,8 @@ impl Art {
                 p.gradient(
                     s,
                     0.,
-                    Color::hex(0x080714).fade(0.48 * wall_alpha * ov),
-                    Color::hex(0x080714).fade(0.75 * wall_alpha * ov),
+                    Color::hex(0x080808).fade(0.48 * wall_alpha * ov),
+                    Color::hex(0x080808).fade(0.75 * wall_alpha * ov),
                     vec2(-0.14, 1.),
                 );
                 drop(p);
@@ -1403,7 +1585,7 @@ impl Art {
                 let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
-                    Color::hex(0x080714)
+                    Color::hex(0x080808)
                         .fade((1. - light / (bright * kept).max(1.)).clamp(0., 1.) * wall_alpha * ov)
                 };
                 ctx.background().gradient(s, 0., veil(0.52), veil(0.25), vec2(-0.14, 1.))
@@ -1551,7 +1733,7 @@ impl Desk {
                 a.center(),
                 (a.width().min(a.height()) * 0.44).max(4.),
                 fallback,
-                WHITE.fade((1. - alpha).max(0.)),
+                WHITE.fade((1. - alpha).max(0.) * 0.6),
             )
         }
         if let Some((id, _, aspect)) = loaded {

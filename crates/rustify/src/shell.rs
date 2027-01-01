@@ -21,7 +21,8 @@ const ZOOM_NEEDS_ROOM: &str = "Make the window larger to zoom in further.";
 /// Width of the library when its edge is dragged to `w`, with `room` for it. `None` folds it: there
 /// is nothing between covers and names, so it goes to the closest.
 fn shelf_at(w: f32, room: f32) -> Option<f32> {
-    (w > (RAIL + SHELF_MIN) * 0.5).then(|| w.clamp(SHELF_MIN, room.max(SHELF_MIN)))
+    let min = if MOBILE { 190. } else { SHELF_MIN };
+    (w > (RAIL + min) * 0.5).then(|| w.clamp(min, room.max(min)))
 }
 
 impl Desk {
@@ -215,10 +216,10 @@ impl Desk {
             self.mute()
         }
     }
-    /// Makes the interface a step larger or smaller, or with 0 as large as usual.
+    /// Makes the interface a step larger or smaller, or with 0 back at the default size.
     pub fn rescale(&mut self, ctx: &mut Context, by: i8) {
         let now = self.extra.zoom.clamp(-ZOOM_STEPS, ZOOM_STEPS);
-        let next = if by == 0 { 0 } else { (now + by).clamp(-ZOOM_STEPS, ZOOM_STEPS) };
+        let next = if by == 0 { ZOOM_STEPS } else { (now + by).clamp(-ZOOM_STEPS, ZOOM_STEPS) };
         let room = ctx.screen.size() * (zoom(now) / zoom(next));
         // A tiled window can be smaller than the smallest one. The usual size and less still fit it.
         if by > 0 && next > 0 && (room.x < MIN_SIZE.0 || room.y < MIN_SIZE.1) {
@@ -288,36 +289,112 @@ impl Desk {
             self.look.light,
         );
     }
+    /// Opening splash: the app logo fading in and away over about
+    /// two seconds, skipped the moment anything is touched, so a
+    /// fast launch never waits on it.
+    fn splash(&mut self, ctx: &mut Context) {
+        if self.v.splash_done || ctx.theme.reduce_motion {
+            self.v.splash_done = true;
+            return;
+        }
+        if self.v.splash_at == 0. {
+            self.v.splash_at = ctx.time;
+        }
+        if ctx.input.down {
+            self.v.splash_done = true;
+            return;
+        }
+        let e = (ctx.time - self.v.splash_at) as f32;
+        let alpha = if e < 0.35 {
+            (e / 0.35).clamp(0., 1.)
+        } else if e < 1.25 {
+            1.
+        } else if e < 1.8 {
+            1. - (e - 1.25) / 0.55
+        } else {
+            self.v.splash_done = true;
+            return;
+        };
+        ctx.request_repaint();
+        if !self.v.splash_tried {
+            self.v.splash_tried = true;
+            if let Ok(img) = image::load_from_memory(include_bytes!("../../../assets/rustify_logo.png")) {
+                let rgba = img.to_rgba8();
+                let (w, h) = (rgba.width(), rgba.height());
+                self.v.splash_img = Some(ctx.add_image(w, h, rgba.into_raw()));
+            }
+        }
+        let id = Id::new("splash");
+        let (layer, all) = (ctx.layer(id, Order::Modal), ctx.screen);
+        let mut ui = Ui::new(ctx, layer, id, all);
+        let mut p = ui.painter();
+        let grow = 0.92 + 0.08 * (e / 0.35).clamp(0., 1.);
+        p.fill(all, 0., Color::hex(0x0b0b10).alpha(alpha));
+        if let Some(img) = self.v.splash_img {
+            let side = all.height().min(all.width() * 0.7).min(300.) * grow;
+            let r = Rect::from_center_size(all.center(), vec2(side, side));
+            p.shadow(r, 28., 42., accent_color().fade(0.35 * alpha));
+            p.image(r, 24., img, Rect { min: vec2(0., 0.), max: vec2(1., 1.) }, Color::white(alpha));
+        }
+    }
+
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
+        self.music_poll(ctx);
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
         css::set_skin(self.extra.skin.unwrap_or_default());
+        self.look.tint = self.extra.glass_tint.unwrap_or(0.14);
+        // The glass slider drives tint and blur together, so clear is
+        // really clear and every glass surface follows at once.
+        self.look.blur = self.look.blur0 * (0.45 + self.look.tint * 3.4).clamp(0.45, 2.0);
         self.look.apply(ctx);
-        css::apply_to_context(ctx, ACCENT);
-        if css::spotify() {
+        let (theme_hex, theme_oled_on, _) = ICON_THEMES[(self.extra.icon_theme as usize).min(5)];
+        set_icon_theme(theme_hex, theme_oled_on);
+        css::apply_to_context(ctx, accent_color());
+        self.v.phone = phone::fits(ctx.screen);
+        if cfg!(target_os = "ios") && !self.extra.orientation_applied {
+            self.extra.orientation_applied = true;
+            ctx.host_commands.push(
+                rust_glass::context::HostCommand::SetOrientation(self.extra.orientation.mode()),
+            );
+        }
+        if self.v.phone {
+            // A finger needs more than a pointer.
+            self.look.row = self.look.row.max(56.);
+            if css::spotify() {
+                let all = ctx.screen;
+                ctx.background().fill(all, 0., (if theme_oled() { Color::BLACK } else { css::active().bg_top.unwrap_or(Color::BLACK) }))
+            } else {
+                self.backdrop(ctx, g)
+            }
+            self.phone_layout(ctx)
+        } else if css::spotify() {
             let all = ctx.screen;
-            ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
-            self.spotify_layout(ctx)
+            ctx.background().fill(all, 0., (if theme_oled() { Color::BLACK } else { css::active().bg_top.unwrap_or(Color::BLACK) }));
+            self.spotify_layout(ctx);
+            self.mobile_tabs(ctx)
         } else {
             self.backdrop(ctx, g);
-            self.layout(ctx)
+            self.layout(ctx);
+            self.mobile_tabs(ctx)
         }
         self.overlays(ctx, show_news);
+        self.splash(ctx);
         #[cfg(feature = "lab")]
         self.tuner(ctx);
     }
     fn layout(&mut self, ctx: &mut Context) {
-        let (t, s) = (self.look, ctx.screen);
+        let (t, s) = (self.look, ctx.safe);
         let gap = t.gap;
         self.v.library_typing = false;
         // Only Windows draws its title strip inside the window.
-        let top = if cfg!(windows) && !self.v.fullscreen { 42. } else { gap };
+        let top = s.top() + if cfg!(windows) && !self.v.fullscreen { 42. } else { gap };
         let side_open = self.v.pane != Pane::None;
         if side_open {
             self.v.last_pane = self.v.pane;
         }
-        let most = s.width() - 3. * gap - 2. * GUTTER - PAGE_MIN;
+        let most = s.width() - 3. * gap - 2. * GUTTER - if MOBILE { 0. } else { PAGE_MIN };
         let (edge, room) = self.fit_library(ctx, most, side_open);
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
         let fold = slide(ctx, "library-fold", self.v.rail);
@@ -337,13 +414,23 @@ impl Desk {
         let lang_slide = lang_ease.map_or(0., |e| 8. * (1. - e));
 
         let h = s.bottom() - top - gap;
-        let w = lerp(self.library_width(room), RAIL, fold);
-        let shelf = rect(gap - (w + gap) * away, top, w, h);
-        let inspector = rect(s.right() - (t.side + gap) * pane, top, t.side, h);
+        let w = if self.v.rail_disc { 0. } else { lerp(self.library_width(room), RAIL, fold) };
+        // On a phone the floating tab pill owns the bottom strip, so
+        // the side panels end above it instead of sliding underneath.
+        let pill_zone = if MOBILE {
+            phone::mobile_under(s.width(), gap) + 58. + 12.
+        } else {
+            0.
+        };
+        let side_h = (h - pill_zone).max(180.);
+        let shelf = rect(gap - (w + gap) * away, top, w, side_h);
+        let inspector = rect(s.right() - (t.side + gap) * pane, top, t.side, side_h);
         let area = Rect { min: vec2(shelf.right() + gap, s.top()), max: vec2(inspector.left() - gap, s.bottom()) };
         let page = area.shrink2(vec2(GUTTER, 0.));
 
-        if away < 0.999 {
+        if self.v.rail_disc && away < 0.999 {
+            self.rail_disc_ui(ctx);
+        } else if away < 0.999 {
             Panel::new("library", shelf).padding(0.).corner(t.radius).show(ctx, |ui| {
                 ui.clip = ui.clip.intersect(shelf);
                 let opacity = ui.opacity;
@@ -370,19 +457,59 @@ impl Desk {
         let bar_h = if small { 104. } else { 76. };
         let bar_w = page.width().min(PLAYER);
         let bar = rect(page.center().x - bar_w * 0.5, s.bottom() - gap - bar_h, bar_w, bar_h);
+        if ctx.input.down {
+            if let Some(p) = ctx.input.pointer {
+                if bar.contains(p) {
+                    self.v.bar_touch_at = ctx.time;
+                }
+                if shelf.contains(p) {
+                    self.v.rail_touch_at = ctx.time;
+                }
+            }
+        }
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if finder { field } else { Rect::default() }];
-        self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
+        let pill_want = MOBILE && !self.v.expanded && ctx.screen.bottom() - s.bottom() <= 120.;
+        let mut under_bar = bar_h + gap + 20. + if pill_want { 58. + 12. } else { 0. };
+        // A little extra room on a phone, so the last rows can be
+        // pulled clear of the floating bars.
+        if MOBILE {
+            under_bar += 36.;
+        }
+        self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, under_bar), (28., 72.), lang_alpha, lang_slide);
         self.v.page_targets = self.v.right_targets.len();
         if expand < 0.999 {
-            // Denser than other glass: bright covers scroll right below the times.
-            let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
-            let corner = if small { t.radius } else { bar_h * 0.5 };
-            Panel::new("player", bar).padding(0.).corner(corner).material(dense).presence(1. - expand).show(ctx, |ui| {
-                let opacity = ui.opacity;
-                ui.opacity = opacity * lang_alpha;
-                self.player_bar(ui, bar, small);
-                ui.opacity = opacity;
-            });
+            // Left alone for ten seconds on a phone, the player bar
+            // melts into a disc in its right corner, like the pill.
+            let shrink_to = if MOBILE && !self.extra.tab_disc_off && !self.v.expanded && ctx.time - self.v.bar_touch_at > 10. { 1. } else { 0. };
+            self.v.bar_shrink += (shrink_to - self.v.bar_shrink) * (1. - (-ctx.dt * 7.).exp());
+            if (shrink_to - self.v.bar_shrink).abs() > 0.002 || self.v.bar_shrink > 0.98 {
+                ctx.request_repaint();
+            }
+            if self.v.bar_shrink > 0.03 {
+                let dside = 40. + 18. * self.v.bar_shrink;
+                let drect = Rect::from_center_size(vec2(bar.right() - 41., bar.center().y), vec2(dside, dside));
+                let id = Id::new("player-disc");
+                let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+                let now = ctx.time;
+                let mut ui = Ui::new(ctx, layer, id, drect);
+                ui.opacity = (1. - expand) * lang_alpha * self.v.bar_shrink;
+                let r = ui.interact(id, drect, Sense::Drag);
+                if r.pressed || r.held {
+                    self.v.bar_touch_at = now;
+                }
+                self.player_disc(&mut ui, drect);
+            }
+            if self.v.bar_shrink < 0.97 {
+                // Denser than other glass: bright covers scroll right below the times.
+                let dense = Material { dark_range: (0.05, 0.2), ..ctx.theme.thick };
+                let corner = if small { t.radius } else { bar_h * 0.5 };
+                Panel::new("player", bar).padding(0.).corner(corner).material(dense).presence((1. - expand) * (1. - self.v.bar_shrink)).show(ctx, |ui| {
+                    let opacity = ui.opacity;
+                    ui.opacity = opacity * lang_alpha;
+                    self.player_bar(ui, bar, small);
+                    ui.opacity = opacity;
+                });
+            }
         }
         if expand > 0.001 {
             self.stage(ctx, Rect { min: vec2(page.left(), top), max: vec2(page.right(), s.bottom() - gap) }, expand)
@@ -403,20 +530,35 @@ impl Desk {
     /// side panel is open. Returns its edge, unless that is stuck, and the room there is for it.
     pub fn fit_library(&mut self, ctx: &mut Context, most: f32, side_open: bool) -> (Option<Response>, f32) {
         let room = most - if side_open { self.look.side + self.look.gap } else { 0. };
+        if self.v.rail_disc {
+            self.v.library_edge = Rect::default();
+            return (None, room);
+        }
+        // A phone shelf may open narrower than a window's: the page
+        // simply gives up the room, and the edge stays draggable.
+        let shelf_min = if MOBILE { 190. } else { SHELF_MIN };
         // Zoom leaves the smallest window a hair short of its size.
-        let fits = room > SHELF_MIN - 0.5;
-        self.v.library_stuck = most <= SHELF_MIN - 0.5;
+        let fits = room > shelf_min - 0.5;
+        self.v.library_stuck = most <= shelf_min - 0.5;
         // What is opened by hand in a narrow window folds again with the next wide one.
         self.v.library_narrow = ctx.screen.width() < if side_open { NARROW_WITH_PANE } else { NARROW };
         self.v.library_open &= self.v.library_narrow;
         let edge = (fits && !self.v.fullscreen).then(|| self.pull_library(ctx, room));
         self.v.rail = !fits || if self.v.library_narrow { !self.v.library_open } else { self.extra.compact };
+        // A folded shelf left alone melts into a disc on the edge.
+        if MOBILE && !self.extra.tab_disc_off && self.v.rail && ctx.time - self.v.rail_touch_at > 10. {
+            self.v.rail_disc = true;
+            if self.v.rail_disc_y == 0. {
+                self.v.rail_disc_y = ctx.screen.center().y;
+            }
+        }
         (edge, room)
     }
     /// Width of the library when it is open.
     pub fn library_width(&self, room: f32) -> f32 {
         let w = if self.extra.library_width > 0. { self.extra.library_width } else { self.look.side };
-        w.clamp(SHELF_MIN, room.max(SHELF_MIN))
+        let min = if MOBILE { 190. } else { SHELF_MIN };
+        w.clamp(min, room.max(min))
     }
     /// Resizes the library while its edge is held, or with the arrow keys. A press without a drag
     /// opens a folded one.
@@ -430,10 +572,27 @@ impl Desk {
         let mut unfold = false;
         let mut to = ctx.take_access_number(id).map(|w| w as f32);
         if r.pressed {
-            self.v.library_pull = now
-        } else if r.held && r.delta.x != 0. {
-            self.v.library_pull += r.delta.x;
-            to = Some(self.v.library_pull)
+            self.v.library_pull = now;
+            self.v.rail_pull_y = 0.;
+            if let Some(p) = r.pointer {
+                self.v.rail_pointer_y = p.y;
+            }
+        } else if r.held {
+            self.v.rail_touch_at = ctx.time;
+            self.v.rail_pull_y += r.delta.y;
+            if let Some(p) = r.pointer {
+                self.v.rail_pointer_y = p.y;
+            }
+            if r.delta.x != 0. {
+                self.v.library_pull += r.delta.x;
+                ctx.request_full_redraw();
+                to = Some(self.v.library_pull)
+            }
+        } else if r.released && self.v.rail_pull_y.abs() > 70. {
+            // A vertical fling on the edge parks the shelf as a disc.
+            self.v.rail_disc = true;
+            self.v.rail_disc_y = self.v.rail_pointer_y;
+            ctx.request_repaint();
         } else if r.released && folded {
             unfold = (self.v.library_pull - RAIL).abs() < 4.
         }
@@ -462,17 +621,73 @@ impl Desk {
         }
         r
     }
+    /// The folded library melted into a disc at the left edge: tap
+    /// it (or fling it right) and the shelf comes back; drag it up
+    /// or down to park it where wanted.
+    fn rail_disc_ui(&mut self, ctx: &mut Context) {
+        ctx.request_repaint();
+        let s = ctx.safe;
+        let cy = self.v.rail_disc_y.clamp(s.top() + 44., s.bottom() - 44.);
+        let a = Rect::from_center_size(vec2(s.left() + self.look.gap + 29., cy), vec2(58., 58.));
+        let id = Id::new("rail-disc");
+        let layer = ctx.layer(id, rust_glass::context::Order::Bar);
+        let now = ctx.time;
+        let mut ui = Ui::new(ctx, layer, id, a);
+        let r = ui.interact(id, a, Sense::Drag);
+        if r.pressed {
+            if let Some(p) = r.pointer {
+                self.v.rail_drag_y0 = p.y;
+                self.v.rail_drag_x0 = p.x;
+            }
+            self.v.rail_touch_at = now;
+        }
+        if r.held {
+            self.v.rail_touch_at = now;
+            if let Some(p) = r.pointer {
+                self.v.rail_disc_y = p.y;
+            }
+        }
+        if r.released {
+            let dx = r.pointer.map_or(0., |p| p.x - self.v.rail_drag_x0);
+            let dy = r.pointer.map_or(0., |p| p.y - self.v.rail_drag_y0);
+            if dx > 46. || (dx.abs() < 10. && dy.abs() < 10.) {
+                self.v.rail_disc = false;
+            }
+        }
+        if css::spotify() {
+            ui.painter().fill(a, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
+            ui.painter().stroke(a, Corner::Capsule, 1., Color::white(0.10));
+        } else {
+            let mut g = Glass::new(a, Corner::Capsule, ui.ctx.theme.thick);
+            let _ = ui.ctx.prepare_glass(id.with("glass"), &mut g, true);
+            ui.painter().glass(&g);
+        }
+        let c = a.center();
+        let a0 = now as f32 * 0.9;
+        for i in 0..3 {
+            let start = a0 + i as f32 * std::f32::consts::TAU / 3.;
+            ui.painter().arc(c, 19., 2.6, start, 1.45, Color::white(0.55), Color::white(0.12));
+        }
+        ui.painter().icon(c, 20., Icon::Library, text_color());
+    }
     /// The gap between the library and the page. It shows a line while it can be dragged.
     pub fn library_edge(&mut self, ctx: &mut Context, shelf: Rect, r: Option<Response>, room: f32) {
         let gap = self.look.gap;
-        let a = rect(shelf.right() - 4., shelf.top(), gap + 4., shelf.height());
+        let grab = gap + if MOBILE { 18. } else { 4. };
+        let a = rect(shelf.right() - 4., shelf.top(), grab, shelf.height());
         self.v.library_edge = if r.is_some() { a } else { Rect::default() };
         let Some(r) = r else { return };
         let layer = ctx.layer(r.id, Order::Bar);
         let mut ui = Ui::new(ctx, layer, r.id, a);
         let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
-        let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., a.height() - 2. * self.look.radius));
-        ui.painter().fill(line, Corner::Capsule, Color::white(0.32 * t));
+        let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., (a.height() - 2. * self.look.radius).min(2. * self.look.radius + 150.)));
+        ui.painter().fill(line, Corner::Capsule, Color::white(0.10 + 0.22 * t));
+        // A grip with three dots, so the edge reads as draggable at a glance.
+        let grip = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(9., 46.));
+        ui.painter().fill(grip, Corner::Capsule, Color::white(0.14 + 0.30 * t));
+        for dy in [-10., 0., 10.] {
+            ui.painter().fill(Rect::from_center_size(grip.center() + vec2(0., dy), vec2(4., 4.)), Corner::Radius(2.), Color::black(0.4));
+        }
         ui.focus_ring(r.id, line, 5.);
         if let Some(p) = r.pointer.filter(|_| r.hovered && self.v.rail) {
             beside(&mut ui, r.id, Rect::from_center_size(vec2(line.right(), p.y), Vec2::ZERO), tr("Open library"))
@@ -488,9 +703,9 @@ impl Desk {
         self.menu(ctx);
         self.credits_modal(ctx);
         self.artist_modal(ctx);
-        if !css::spotify() {
-            self.mix_editor(ctx);
-        } else {
+        // It knows itself whether this version has it as a window.
+        self.mix_editor(ctx);
+        if css::spotify() {
             self.mix_dialog(ctx);
         }
         if show_news {
@@ -715,9 +930,30 @@ impl Desk {
         let r = ui.add(TextEdit::new(&mut self.v.query).search().hint(hint).width(w));
         ui.ctx.access_label(r.id, tr("Search"));
         self.v.search_rect = r.rect;
-        if std::mem::take(&mut self.v.focus_search) {
+        // Autofocusing right after a hand-dismissed keyboard (Done, tap
+        // outside, the keyboard button) would pop it straight back up.
+        if std::mem::take(&mut self.v.focus_search) && ui.ctx.time - self.v.kb_hide_at > 2. {
             ui.ctx.set_focus(Some(r.id));
             ui.ctx.request_repaint()
+        }
+        // Touching anywhere but the field (and the open recent panel)
+        // puts the keyboard away, like tapping outside a text field
+        // anywhere else.
+        if r.focused {
+            let i = &ui.ctx.input;
+            let outside = i.pressed
+                && i.pointer.is_some_and(|p| {
+                    !r.rect.contains(p)
+                        && !(self.v.recent_shown && self.v.recent_panel.contains(p))
+                });
+            if outside {
+                ui.ctx.set_focus(None);
+                self.v.kb_hide_at = ui.ctx.time;
+            }
+        }
+        if hide_keyboard_key(ui, "search-hide-kb", r.rect, r.focused, !self.v.query.is_empty()) {
+            ui.ctx.set_focus(None);
+            self.v.kb_hide_at = ui.ctx.time;
         }
         let had = std::mem::replace(&mut self.v.searching, r.focused);
         self.v.editing |= r.focused;
@@ -752,7 +988,8 @@ impl Desk {
         }
         if submit {
             self.extra.remember(&q);
-            ui.ctx.set_focus(None)
+            ui.ctx.set_focus(None);
+            self.v.kb_hide_at = ui.ctx.time
         }
     }
     /// What was opened from the search before, below its field while that is empty.
@@ -760,15 +997,21 @@ impl Desk {
         const LINE: f32 = 52.;
         let t = ctx.animate_bool(Id::new("recent-searches"), self.v.search_history_open, Tuning::SNAP);
         if t <= 0.001 && !self.v.search_history_open {
+            self.v.recent_shown = false;
             return;
         }
         let field = self.v.search_rect;
         let items = self.history_items();
-        let w = field.width().clamp(380., 560.);
+        let w = field.width().clamp(380., 560.).min(ctx.safe.width() - 2. * self.look.gap);
         let top = field.bottom() + 12.;
         let tall = 32. + items.len().max(1) as f32 * LINE + 44. + 24.;
-        let x = (field.left() - 12.).clamp(self.look.gap, (ctx.screen.right() - w - self.look.gap).max(self.look.gap));
-        let panel = rect(x, top, w, tall.min(ctx.screen.bottom() - top - self.look.gap));
+        let x = (field.left() - 12.).clamp(self.look.gap, (ctx.safe.right() - w - self.look.gap).max(self.look.gap));
+        // Cap the panel so results and recommendations below stay in
+        // sight even with a long memory behind the field.
+        let cap = 32. + 6. * LINE + 44. + 24.;
+        let panel = rect(x, top, w, tall.min(cap).min(ctx.safe.bottom() - top - self.look.gap));
+        self.v.recent_panel = panel;
+        self.v.recent_shown = self.v.search_history_open;
         if self.v.search_history_open {
             let i = &ctx.input;
             let outside = i.pressed && i.pointer.is_some_and(|p| !panel.contains(p) && !field.contains(p));
@@ -859,13 +1102,10 @@ impl Desk {
     /// The listener's picture, which opens the settings.
     pub fn me(&mut self, ui: &mut Ui, a: Rect) {
         let (r, h) = hit(ui, "me", a, tr("Profile and settings"));
-        let art = match self.pages.get(&Route::Profile).map(AsRef::as_ref) {
-            Some(Page::Profile(p)) => p.avatar.clone(),
-            _ => ImageSet::default(),
-        };
-        self.cover(ui, a, &art, true, Icon::User);
         let on = self.route == Route::Settings;
-        ui.painter().stroke(a.expand(2.), Corner::Capsule, 1.5, Color::white(h * 0.8).lerp(accent_color(), on as u8 as f32));
+        ui.painter().fill(a, Corner::Capsule, Color::white(0.07 + 0.10 * h).lerp(accent_color().fade(0.20), on as u8 as f32));
+        ui.painter().icon(a.center(), 19., Icon::Gear, if on { accent_color() } else { muted_color().lerp(WHITE, h) });
+        ui.painter().stroke(a.expand(2.), Corner::Capsule, 1.5, Color::white(h * 0.6));
         if r.hovered && self.v.rail {
             beside(ui, r.id, a, tr("Profile and settings"))
         } else if r.hovered {

@@ -36,8 +36,8 @@ modules:
       - install -Dm644 crates/rustify-core/src/playplay/data/NOTICE.md /app/share/licenses/io.github.davidonchik.Rustify/PLAYPLAY_NOTICE.md
     sources:
       - type: git
-        url: https://github.com/Davidonchik/rustify.git
-        tag: v0.1.8
+        url: https://github.com/vetcuongje-boop/rustify.git
+        tag: v0.1.9
       - cargo-sources.json
       - type: file
         path: io.github.davidonchik.Rustify.desktop

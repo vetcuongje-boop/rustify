@@ -33,8 +33,9 @@ impl Tuning {
     pub const SNAP: Tuning = Tuning::new(0.22, 1.0);
     /// The default for position and size.
     pub const SMOOTH: Tuning = Tuning::new(0.38, 0.86);
-    /// Lifts, presses and stretches.
-    pub const PRESS: Tuning = Tuning::new(0.36, 0.62);
+    /// Lifts, presses and stretches. Slightly underdamped, so a press
+    /// lands with a soft overshoot instead of a flat slide.
+    pub const PRESS: Tuning = Tuning::new(0.30, 0.50);
     /// A clear wobble, for menus and drops.
     pub const BOUNCY: Tuning = Tuning::new(0.48, 0.68);
 }

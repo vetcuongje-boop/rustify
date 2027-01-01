@@ -1,6 +1,6 @@
 //! Gain staging and the filter bank shared by buffered and streaming output.
 use crate::spectrum::Tap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const EQ_BANDS: usize = 6;
@@ -23,11 +23,20 @@ pub enum EqEffect {
     Echo,
     Chorus,
     Reverb,
+    EightD,
+    Surround,
+    Transparency,
+    Robot,
+    Vinyl,
+    Wide,
+    Phaser,
+    Distortion,
+    Tremolo,
 }
 
 impl EqEffect {
     /// Stable order used by the UI and persisted settings.
-    pub const ALL: [EqEffect; 8] = [
+    pub const ALL: [EqEffect; 17] = [
         EqEffect::None,
         EqEffect::Underwater,
         EqEffect::UnderwaterWave,
@@ -36,6 +45,15 @@ impl EqEffect {
         EqEffect::Echo,
         EqEffect::Chorus,
         EqEffect::Reverb,
+        EqEffect::EightD,
+        EqEffect::Surround,
+        EqEffect::Transparency,
+        EqEffect::Robot,
+        EqEffect::Vinyl,
+        EqEffect::Wide,
+        EqEffect::Phaser,
+        EqEffect::Distortion,
+        EqEffect::Tremolo,
     ];
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(EqEffect::None)
@@ -53,6 +71,38 @@ impl EqEffect {
             EqEffect::Echo => "Echo",
             EqEffect::Chorus => "Chorus",
             EqEffect::Reverb => "Reverb",
+            EqEffect::EightD => "8D",
+            EqEffect::Surround => "Surround",
+            EqEffect::Transparency => "Transparency",
+            EqEffect::Robot => "Robot",
+            EqEffect::Vinyl => "Vinyl",
+            EqEffect::Wide => "Wide",
+            EqEffect::Phaser => "Phaser",
+            EqEffect::Distortion => "Distortion",
+            EqEffect::Tremolo => "Tremolo",
+        }
+    }
+    /// The three knob ranges of the effect: (label key, min, max, default).
+    /// A stored 0 means the knob has not been touched yet.
+    pub fn knobs(self) -> [(&'static str, f32, f32, f32); 3] {
+        match self {
+            EqEffect::None => [("Depth", 0.02, 1., 0.5), ("Rate", 0.02, 1., 0.5), ("Mix", 0.02, 1., 0.5)],
+            EqEffect::Underwater => [("Cutoff", 250., 1600., 480.), ("Resonance", 0.5, 2., WATER_Q1), ("Swell", 0.02, 1., 0.02)],
+            EqEffect::UnderwaterWave => [("Cutoff", 300., 1800., 560.), ("Depth", 0.02, 0.6, WATER_DEPTH), ("Rate", 0.05, 0.8, 0.27)],
+            EqEffect::LoFi => [("Grit", 0.02, 1., 0.36), ("Tone", 1800., 9000., 3400.), ("Rate", 0.5, 4., 1.)],
+            EqEffect::Telephone => [("Low cut", 180., 700., 320.), ("High cut", 1600., 6000., 3200.), ("Drive", 1., 4., 1.7)],
+            EqEffect::Echo => [("Time", 60., 600., 240.), ("Feedback", 0.02, 0.65, 0.32), ("Mix", 0.1, 1., 0.7)],
+            EqEffect::Chorus => [("Rate", 0.1, 2.5, CHORUS_LFO_HZ as f32), ("Depth", 1., 18., 10.), ("Feedback", 0.02, 0.6, 0.1)],
+            EqEffect::Reverb => [("Size", 0.5, 2., 1.), ("Decay", 0.3, 0.92, 0.72), ("Damping", 0.02, 1., 0.3)],
+            EqEffect::EightD => [("Speed", 0.04, 0.5, 0.12), ("Depth", 0.02, 1., 0.8), ("Trail", 0.02, 0.4, 0.12)],
+            EqEffect::Surround => [("Width", 0.02, 1., 0.6), ("Room", 0.02, 1., 0.5), ("Centre", 0.02, 1., 0.5)],
+            EqEffect::Transparency => [("Air", 0.2, 8., 4.), ("Clarity", 0.2, 6., 2.5), ("Body", 0.5, 9.5, 5.)],
+            EqEffect::Robot => [("Frequency", 25., 160., 55.), ("Depth", 0.1, 1., 0.85), ("Mix", 0.02, 0.6, 0.15)],
+            EqEffect::Vinyl => [("Wow", 0.02, 1., 0.4), ("Tone", 2500., 9000., 5500.), ("Crackle", 0.02, 1., 0.25)],
+            EqEffect::Wide => [("Width", 0.02, 1., 0.55), ("Bass cut", 80., 400., 150.), ("Side tone", 2000., 12000., 6000.)],
+            EqEffect::Phaser => [("Rate", 0.05, 2., 0.4), ("Sweep", 200., 4000., 1200.), ("Depth", 0.02, 1., 0.7)],
+            EqEffect::Distortion => [("Drive", 1., 30., 6.), ("Tone", 1000., 12000., 5000.), ("Mix", 0.1, 1., 0.8)],
+            EqEffect::Tremolo => [("Rate", 0.5, 12., 5.), ("Depth", 0.02, 1., 0.5), ("Stereo", 0.02, 1., 0.3)],
         }
     }
 }
@@ -63,7 +113,12 @@ pub struct EqConfig {
     pub gains: [f32; 12],
     /// None enables automatic headroom. Some(0) leaves the level unchanged.
     pub preamp: Option<f32>,
-    pub effect: EqEffect,
+    /// Effects chained in order, at most six; sanitizing drops
+    /// Nones and duplicates.
+    pub chain: [EqEffect; 6],
+    pub chain_len: u8,
+    /// Knob values per chain entry, inside each effect's ranges.
+    pub fxs: [[f32; 3]; 6],
 }
 
 fn finite(v: f32) -> f32 {
@@ -89,6 +144,26 @@ impl EqConfig {
     fn sanitized(mut self) -> Self {
         self.gains = self.gains.map(|v| finite(v).clamp(-EQ_MAX_DB, EQ_MAX_DB));
         self.preamp = self.preamp.map(|v| finite(v).clamp(-18., 6.));
+        let mut chain = [EqEffect::None; 6];
+        let mut fxs = [[0.; 3]; 6];
+        let mut len = 0usize;
+        for i in 0..(self.chain_len.min(6) as usize) {
+            let e = self.chain[i];
+            if e == EqEffect::None || chain[..len].contains(&e) {
+                continue;
+            }
+            chain[len] = e;
+            let knobs = e.knobs();
+            for k in 0..3 {
+                let (_, min, max, dflt) = knobs[k];
+                let v = self.fxs[i][k];
+                fxs[len][k] = if v.is_finite() && v != 0. { v.clamp(min, max) } else { dflt };
+            }
+            len += 1;
+        }
+        self.chain = chain;
+        self.fxs = fxs;
+        self.chain_len = len as u8;
         self
     }
     // Squared magnitude of the same cascade used for playback. Compute off
@@ -149,11 +224,25 @@ impl EqConfig {
     }
 }
 
+/// The stored knob pair with untouched (0) entries replaced by defaults.
+fn fx_pair(effect: EqEffect, fx: [f32; 3]) -> [f32; 3] {
+    let knobs = effect.knobs();
+    [0, 1, 2].map(|k| {
+        let (_, min, max, dflt) = knobs[k];
+        let v = fx[k];
+        if v.is_finite() && v != 0. { v.clamp(min, max) } else { dflt }
+    })
+}
+
 #[derive(Debug)]
 pub struct EqShared {
     settings: Mutex<(EqConfig, f32)>,
     rate: AtomicU32,
     version: AtomicU64,
+    /// Playback speed (pitch-preserving tempo), as f32 bits.
+    speed: AtomicU32,
+    /// Auto tempo: widen the stretch window away from normal speed.
+    speed_auto: AtomicU8,
     pub(crate) tap: Tap,
 }
 impl Default for EqShared {
@@ -167,6 +256,8 @@ impl EqShared {
             settings: Mutex::new((EqConfig::default(), 0.)),
             rate: AtomicU32::new(48000),
             version: AtomicU64::new(1),
+            speed: AtomicU32::new(1.0f32.to_bits()),
+            speed_auto: AtomicU8::new(0),
             tap: Tap::default(),
         }
     }
@@ -185,6 +276,25 @@ impl EqShared {
     pub fn sample_rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
     }
+    /// Post-EQ, pre-volume `(full, bass)` levels for the cover bounce.
+    pub fn tap_levels(&self) -> (f32, f32) {
+        self.tap.energies()
+    }
+    /// Playback speed with pitch preserved: 0.5 is half tempo, 2.0 double.
+    pub fn set_speed(&self, speed: f32) {
+        let speed = if speed.is_finite() { speed.clamp(0.25, 4.0) } else { 1.0 };
+        self.speed.store(speed.to_bits(), Ordering::Relaxed);
+    }
+    pub fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+    /// Auto tempo widening on or off (see [`EqShared::set_speed`]).
+    pub fn set_speed_auto(&self, auto: bool) {
+        self.speed_auto.store(auto as u8, Ordering::Relaxed);
+    }
+    pub fn speed_auto(&self) -> bool {
+        self.speed_auto.load(Ordering::Relaxed) != 0
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -194,6 +304,21 @@ pub(crate) struct Biquad {
     b2: f64,
     a1: f64,
     a2: f64,
+}
+
+/// One allpass stage (RBJ) at `freq` with the given Q, for the phaser.
+fn allpass(fs: f32, freq: f32, q: f32) -> Biquad {
+    let w = std::f64::consts::TAU * (freq as f64 / fs as f64).min(0.45);
+    let cw = w.cos();
+    let alpha = w.sin() / (2. * q as f64);
+    let a0 = 1. + alpha;
+    Biquad {
+        b0: (1. - alpha) / a0,
+        b1: -2. * cw / a0,
+        b2: (1. - alpha) / a0,
+        a1: -2. * cw / a0,
+        a2: (1. - alpha) / a0,
+    }
 }
 impl Biquad {
     fn peaking(fs: f32, freq: f32, db: f32) -> Self {
@@ -311,6 +436,8 @@ struct EffectChannel {
     reverb: [DelayLine; 3],
     hold_n: u32,
     hold_v: f32,
+    /// Previous reverb tail, smoothed by the damping knob.
+    damp: f32,
 }
 
 pub(crate) struct EqRuntime {
@@ -329,18 +456,110 @@ pub(crate) struct EqRuntime {
     preamp: f32,
     target_amp: f32,
     ramp: f32,
-    wanted_effect: EqEffect,
-    active_effect: EqEffect,
+    wanted_chain: Vec<EqEffect>,
+    wanted_fxs: Vec<[f32; 3]>,
+    active_chain: Vec<EqEffect>,
+    slots: Vec<FxSlot>,
     effect_mix: f32,
     effect_ramp: f32,
-    fx_phase: f64,
-    fx_coeffs: [Biquad; 4],
-    fx_channels: Vec<EffectChannel>,
-    lofi_period: u32,
     limit: f32,
     release: f32,
     capture: bool,
+    speed: f32,
+    speed_auto: bool,
+    stretch: crate::stretch::TimeStretch,
 }
+/// One effect in the running chain, with its own coefficients,
+/// per-channel state and LFO phase, so several effects can sound
+/// at once without sharing delay lines.
+struct FxSlot {
+    effect: EqEffect,
+    fx: [f32; 3],
+    coeffs: [Biquad; 4],
+    channels: Vec<EffectChannel>,
+    /// Last input sample of each channel, for effects that read
+    /// the other ear.
+    other: [f32; 2],
+    phase: f64,
+    crackle_seed: u32,
+    lofi_period: u32,
+}
+
+fn make_slots(fs: f32, channels: usize, chain: &[EqEffect], fxs: &[[f32; 3]]) -> Vec<FxSlot> {
+    chain
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let fx = fx_pair(*e, fxs.get(i).copied().unwrap_or([0.; 3]));
+            FxSlot {
+                effect: *e,
+                fx,
+                coeffs: [Biquad::default(); 4],
+                channels: make_fx_channels(fs, channels),
+                other: [0.; 2],
+                phase: 0.,
+                crackle_seed: 0x2545_f491,
+                lofi_period: (((fs / 11025.) * fx[2]).round() as u32).max(1),
+            }
+        })
+        .collect()
+}
+
+/// (Re)builds one slot's filter coefficients from its knobs.
+fn refresh_slot_coeffs(slot: &mut FxSlot, fs: f32) {
+    let hi = fs * 0.45;
+    let (a, b, c) = (slot.fx[0], slot.fx[1], slot.fx[2]);
+    match slot.effect {
+        EqEffect::Underwater => {
+            let swell = 1. + c * 0.35 * slot.phase.sin() as f32;
+            slot.coeffs[0] = Biquad::lowpass(fs, (a * swell).min(hi), b);
+            slot.coeffs[1] = Biquad::lowpass(fs, (a * 1.45 * swell).min(hi), WATER_Q2);
+        }
+        EqEffect::UnderwaterWave => {
+            let mult = 1. + b * slot.phase.sin() as f32;
+            slot.coeffs[0] = Biquad::lowpass(fs, (a * mult).min(hi), WATER_Q1);
+            slot.coeffs[1] = Biquad::lowpass(fs, (a * 1.45 * mult).min(hi), WATER_Q2);
+        }
+        EqEffect::Telephone => {
+            slot.coeffs[0] = Biquad::highpass(fs, a, 0.75);
+            slot.coeffs[1] = Biquad::lowpass(fs, b.min(hi), 0.70);
+        }
+        EqEffect::LoFi => {
+            slot.coeffs[0] = Biquad::lowpass(fs, b.min(hi), 0.70);
+        }
+        EqEffect::Transparency => {
+            slot.coeffs[0] = Biquad::highpass(fs, 30., 0.7);
+            slot.coeffs[1] = Biquad::peaking(fs, 150., c - 5.);
+            slot.coeffs[2] = Biquad::peaking(fs, 3000., b);
+            slot.coeffs[3] = Biquad::peaking(fs, hi.min(12000.), a);
+        }
+        EqEffect::Vinyl => {
+            slot.coeffs[0] = Biquad::lowpass(fs, b.min(hi), 0.7);
+        }
+        EqEffect::Wide => {
+            slot.coeffs[0] = Biquad::highpass(fs, b, 0.7);
+            slot.coeffs[1] = Biquad::lowpass(fs, c.min(hi), 0.7);
+        }
+        EqEffect::Distortion => {
+            slot.coeffs[0] = Biquad::lowpass(fs, b.min(hi), 0.7);
+        }
+        EqEffect::Phaser => {
+            for i in 0..4 {
+                let f = b * (1. + c * (slot.phase as f32 + i as f32 * 0.9).sin());
+                slot.coeffs[i] = allpass(fs, f.clamp(40., hi), 0.9);
+            }
+        }
+        EqEffect::None
+        | EqEffect::Echo
+        | EqEffect::Chorus
+        | EqEffect::Reverb
+        | EqEffect::EightD
+        | EqEffect::Surround
+        | EqEffect::Robot
+        | EqEffect::Tremolo => {}
+    }
+}
+
 fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
     let echo_len = (fs * 0.30).ceil() as usize + 4;
     let chorus_len = (fs * 0.035).ceil() as usize + 4;
@@ -357,6 +576,7 @@ fn make_fx_channels(fs: f32, channels: usize) -> Vec<EffectChannel> {
             ],
             hold_n: 0,
             hold_v: 0.,
+            damp: 0.,
         })
         .collect()
 }
@@ -380,13 +600,19 @@ impl EqRuntime {
         } else {
             1.
         };
-        let wanted_effect = if cfg.enabled {
-            cfg.effect
+        let wanted_chain: Vec<EqEffect> = if cfg.enabled {
+            cfg.chain[..cfg.chain_len.min(6) as usize].to_vec()
         } else {
-            EqEffect::None
+            Vec::new()
         };
-        let active_effect = wanted_effect;
-        let effect_mix = if active_effect == EqEffect::None { 0. } else { 1. };
+        let wanted_fxs: Vec<[f32; 3]> = wanted_chain
+            .iter()
+            .enumerate()
+            .map(|(i, e)| fx_pair(*e, cfg.fxs[i]))
+            .collect();
+        let effect_mix = if wanted_chain.is_empty() { 0. } else { 1. };
+        let speed = shared.speed();
+        let speed_auto = shared.speed_auto();
         let mut rt = Self {
             shared,
             version,
@@ -403,27 +629,45 @@ impl EqRuntime {
             preamp: amp,
             target_amp: amp,
             ramp: 1. - (-1. / (0.009 * fs)).exp(),
-            wanted_effect,
-            active_effect,
+            wanted_chain: wanted_chain.clone(),
+            wanted_fxs: wanted_fxs.clone(),
+            active_chain: wanted_chain.clone(),
+            slots: make_slots(fs, channels, &wanted_chain, &wanted_fxs),
             effect_mix,
             effect_ramp: 1. - (-1. / (0.045 * fs)).exp(),
-            fx_phase: 0.,
-            fx_coeffs: [Biquad::default(); 4],
-            fx_channels: make_fx_channels(fs, channels),
-            lofi_period: ((fs / 11025.).round() as u32).max(1),
             limit: 1.,
             release: 1. - (-1. / (0.100 * fs)).exp(),
             capture: false,
+            speed,
+            speed_auto,
+            stretch: crate::stretch::TimeStretch::new(channels.max(1)),
         };
         rt.update();
-        rt.update_fx_coeffs();
+        for slot in &mut rt.slots {
+            refresh_slot_coeffs(slot, fs);
+        }
         rt
     }
     pub(crate) fn begin_buffer(&mut self) {
         self.capture = self.shared.tap.requested();
+        let speed = self.shared.speed();
+        let auto = self.shared.speed_auto();
+        if (speed - self.speed).abs() > 0.001 || auto != self.speed_auto {
+            self.speed = speed;
+            self.speed_auto = auto;
+            self.stretch.reset(self.states.len().max(1), speed as f64);
+            // Away from normal tempo a short window repeats audibly
+            // (the raspy flutter); both modes widen it there, and Auto
+            // also searches wider for joins that truly continue the
+            // waveform. Free keeps the tighter, snappier reach.
+            if (speed - 1.).abs() > 0.12 {
+                self.stretch.configure(2048, if auto { 1024 } else { 512 });
+            }
+        }
         let ver = self.shared.version.load(Ordering::Acquire);
         if ver != self.version {
             // A concurrent UI edit can wait for the next buffer. Audio never waits.
+            let mut fx_changed = false;
             if let Ok(guard) = self.shared.settings.try_lock() {
                 let (cfg, db) = *guard;
                 self.enabled = cfg.enabled;
@@ -433,58 +677,51 @@ impl EqRuntime {
                 } else {
                     1.
                 };
-                self.wanted_effect = if cfg.enabled {
-                    cfg.effect
+                self.wanted_chain = if cfg.enabled {
+                    cfg.chain[..cfg.chain_len.min(6) as usize].to_vec()
                 } else {
-                    EqEffect::None
+                    Vec::new()
                 };
+                self.wanted_fxs = self
+                    .wanted_chain
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| fx_pair(*e, cfg.fxs[i]))
+                    .collect();
+                if self.wanted_chain == self.active_chain {
+                    for (slot, f) in self.slots.iter_mut().zip(self.wanted_fxs.iter()) {
+                        if slot.fx != *f {
+                            slot.fx = *f;
+                            slot.lofi_period = (((self.fs / 11025.) * f[2]).round() as u32).max(1);
+                            fx_changed = true;
+                        }
+                    }
+                }
                 self.version = ver;
             }
-        }
-    }
-    fn update_fx_coeffs(&mut self) {
-        let hi = self.fs * 0.45;
-        match self.active_effect {
-            EqEffect::Underwater => {
-                self.fx_coeffs[0] =
-                    Biquad::lowpass(self.fs, WATER_STATIC_CUTOFF.min(hi), WATER_Q1);
-                self.fx_coeffs[1] = Biquad::lowpass(
-                    self.fs,
-                    (WATER_STATIC_CUTOFF * 1.45).min(hi),
-                    WATER_Q2,
-                );
+            // The settings lock is released by now, so coeffs can refresh.
+            if fx_changed {
+                for slot in &mut self.slots {
+                    refresh_slot_coeffs(slot, self.fs);
+                }
             }
-            EqEffect::UnderwaterWave => {
-                let mult = 1. + WATER_DEPTH * self.fx_phase.sin() as f32;
-                self.fx_coeffs[0] =
-                    Biquad::lowpass(self.fs, (WATER_WAVE_CUTOFF * mult).min(hi), WATER_Q1);
-                self.fx_coeffs[1] = Biquad::lowpass(
-                    self.fs,
-                    (WATER_WAVE_CUTOFF * 1.45 * mult).min(hi),
-                    WATER_Q2,
-                );
-            }
-            EqEffect::Telephone => {
-                self.fx_coeffs[0] = Biquad::highpass(self.fs, 320., 0.75);
-                self.fx_coeffs[1] = Biquad::lowpass(self.fs, 3200., 0.70);
-            }
-            EqEffect::LoFi => {
-                self.fx_coeffs[0] = Biquad::lowpass(self.fs, 3400., 0.70);
-            }
-            EqEffect::None | EqEffect::Echo | EqEffect::Chorus | EqEffect::Reverb => {}
         }
     }
     fn reset_fx_states(&mut self) {
-        self.fx_phase = 0.;
-        for ch in &mut self.fx_channels {
-            ch.states = [State::default(); 4];
-            ch.echo.clear();
-            ch.chorus.clear();
-            for line in &mut ch.reverb {
-                line.clear();
+        for slot in &mut self.slots {
+            slot.phase = 0.;
+            slot.other = [0.; 2];
+            for ch in &mut slot.channels {
+                ch.states = [State::default(); 4];
+                ch.echo.clear();
+                ch.chorus.clear();
+                for line in &mut ch.reverb {
+                    line.clear();
+                }
+                ch.hold_n = 0;
+                ch.hold_v = 0.;
+                ch.damp = 0.;
             }
-            ch.hold_n = 0;
-            ch.hold_v = 0.;
         }
     }
     fn update(&mut self) {
@@ -518,20 +755,19 @@ impl EqRuntime {
             } else {
                 self.preamp + d * self.ramp
             };
-            if self.active_effect != self.wanted_effect {
+            if self.active_chain != self.wanted_chain {
                 self.effect_mix += (0. - self.effect_mix) * self.effect_ramp;
                 if self.effect_mix < 0.001 {
                     self.effect_mix = 0.;
-                    self.active_effect = self.wanted_effect;
+                    self.active_chain = self.wanted_chain.clone();
+                    self.slots = make_slots(self.fs, self.states.len(), &self.active_chain, &self.wanted_fxs);
                     self.reset_fx_states();
-                    self.update_fx_coeffs();
+                    for slot in &mut self.slots {
+                        refresh_slot_coeffs(slot, self.fs);
+                    }
                 }
             } else {
-                let target = if self.active_effect == EqEffect::None {
-                    0.
-                } else {
-                    1.
-                };
+                let target = if self.active_chain.is_empty() { 0. } else { 1. };
                 let de = target - self.effect_mix;
                 self.effect_mix = if de.abs() < 0.0005 {
                     target
@@ -539,24 +775,32 @@ impl EqRuntime {
                     self.effect_mix + de * self.effect_ramp
                 };
             }
-            let rate = match self.active_effect {
-                EqEffect::UnderwaterWave => WATER_LFO_HZ as f64,
-                EqEffect::Chorus => CHORUS_LFO_HZ,
-                _ => 0.,
-            };
-            if rate > 0. {
-                let tau = std::f64::consts::TAU;
-                self.fx_phase += tau * rate / self.fs as f64;
-                if self.fx_phase >= tau {
-                    self.fx_phase -= tau;
+            for slot in &mut self.slots {
+                let rate = match slot.effect {
+                    EqEffect::UnderwaterWave => slot.fx[2] as f64,
+                    EqEffect::Underwater => 0.18,
+                    EqEffect::Chorus | EqEffect::EightD | EqEffect::Robot | EqEffect::Phaser | EqEffect::Tremolo => slot.fx[0] as f64,
+                    EqEffect::Vinyl => 0.55,
+                    _ => 0.,
+                };
+                if rate > 0. {
+                    let tau = std::f64::consts::TAU;
+                    slot.phase += tau * rate / self.fs as f64;
+                    if slot.phase >= tau {
+                        slot.phase -= tau;
+                    }
                 }
             }
             if self.tick == 0 {
                 if self.current != self.target {
                     self.update();
                 }
-                if self.active_effect == EqEffect::UnderwaterWave {
-                    self.update_fx_coeffs();
+                for slot in &mut self.slots {
+                    if matches!(slot.effect, EqEffect::UnderwaterWave | EqEffect::Phaser)
+                        || (slot.effect == EqEffect::Underwater && slot.fx[2] > 0.02)
+                    {
+                        refresh_slot_coeffs(slot, self.fs);
+                    }
                 }
             }
         }
@@ -566,61 +810,144 @@ impl EqRuntime {
         for &i in &self.active[..self.count] {
             y = states[i].run(self.coeffs[i], y);
         }
-        if self.effect_mix > 0.001 && self.active_effect != EqEffect::None {
-            let dry = y as f32;
-            let effect = self.active_effect;
+        if self.effect_mix > 0.001 && !self.active_chain.is_empty() {
+            // Chain: each slot reworks the previous slot's output,
+            // blended by the shared effect mix.
+            let mut sig = y as f32;
+            let mix = self.effect_mix;
             let fs = self.fs;
-            let phase = self.fx_phase;
-            let coeffs = self.fx_coeffs;
-            let lofi_period = self.lofi_period;
-            let wet = {
-                let ch = &mut self.fx_channels[channel];
-                match effect {
-                    EqEffect::None => dry,
-                    EqEffect::Underwater | EqEffect::UnderwaterWave => {
-                        let a = ch.states[0].run(coeffs[0], dry as f64);
-                        ch.states[1].run(coeffs[1], a) as f32
-                    }
-                    EqEffect::Telephone => {
-                        let hp = ch.states[0].run(coeffs[0], dry as f64);
-                        let lp = ch.states[1].run(coeffs[1], hp) as f32;
-                        (lp * 1.7).tanh() * 0.78
-                    }
-                    EqEffect::LoFi => {
-                        let lp = ch.states[0].run(coeffs[0], dry as f64) as f32;
-                        if ch.hold_n == 0 {
-                            ch.hold_v = (lp * 96.).round() / 96.;
-                            ch.hold_n = lofi_period - 1;
-                        } else {
-                            ch.hold_n -= 1;
-                        }
-                        ch.hold_v
-                    }
-                    EqEffect::Echo => {
-                        let delayed = ch.echo.read(fs * 0.24);
-                        ch.echo.write(dry + delayed * 0.32);
-                        dry + delayed * 0.48
-                    }
-                    EqEffect::Chorus => {
-                        let lfo = (phase + channel as f64 * 0.9).sin() as f32;
-                        let delayed = ch.chorus.read(fs * (14. + 3. * lfo) / 1000.);
-                        ch.chorus.write(dry);
-                        dry * 0.72 + delayed * 0.55
-                    }
-                    EqEffect::Reverb => {
-                        let delays = [fs * 0.0297, fs * 0.0371, fs * 0.0411];
-                        let feedback = [0.72, 0.70, 0.68];
-                        let mut rev = 0.;
-                        for i in 0..3 {
-                            let d = ch.reverb[i].read(delays[i]);
-                            ch.reverb[i].write(dry + d * feedback[i]);
-                            rev += d;
-                        }
-                        dry * 0.80 + (rev / 3.) * 1.15
-                    }
+            for slot in self.slots.iter_mut() {
+                let dry = sig;
+                let effect = slot.effect;
+                let phase = slot.phase;
+                let coeffs = slot.coeffs;
+                let (fa, fb, fc) = (slot.fx[0], slot.fx[1], slot.fx[2]);
+                let lofi_period = slot.lofi_period;
+                let other = if channel == 0 { slot.other[1] } else { slot.other[0] };
+                if channel < 2 {
+                    slot.other[channel] = dry;
                 }
-            };
-            y = dry as f64 + (wet as f64 - dry as f64) * self.effect_mix as f64;
+                let mut crackle_seed = slot.crackle_seed;
+                let wet = {
+                    let ch = &mut slot.channels[channel];
+                    match effect {
+                        EqEffect::None => dry,
+                        EqEffect::Underwater | EqEffect::UnderwaterWave => {
+                            let a = ch.states[0].run(coeffs[0], dry as f64);
+                            ch.states[1].run(coeffs[1], a) as f32
+                        }
+                        EqEffect::Telephone => {
+                            let hp = ch.states[0].run(coeffs[0], dry as f64);
+                            let lp = ch.states[1].run(coeffs[1], hp) as f32;
+                            (lp * fc).tanh() * 0.78
+                        }
+                        EqEffect::LoFi => {
+                            let lp = ch.states[0].run(coeffs[0], dry as f64) as f32;
+                            let steps = 6. + fa * 250.;
+                            if ch.hold_n == 0 {
+                                ch.hold_v = (lp * steps).round() / steps;
+                                ch.hold_n = lofi_period - 1;
+                            } else {
+                                ch.hold_n -= 1;
+                            }
+                            ch.hold_v
+                        }
+                        EqEffect::Echo => {
+                            let delayed = ch.echo.read(fs * fa / 1000.);
+                            ch.echo.write(dry + delayed * fb);
+                            dry + delayed * (0.25 + fb * 0.6) * fc
+                        }
+                        EqEffect::Chorus => {
+                            let lfo = (phase + channel as f64 * 0.9).sin() as f32;
+                            let ms = 5. + fb * 0.8 + lfo * fb * 0.25;
+                            let delayed = ch.chorus.read(fs * ms / 1000.);
+                            ch.chorus.write(dry + delayed * fc * 0.5);
+                            dry * 0.72 + delayed * 0.55
+                        }
+                        EqEffect::Reverb => {
+                            let delays = [fs * 0.0297 * fa, fs * 0.0371 * fa, fs * 0.0411 * fa];
+                            let feedback = [fb, (fb - 0.02).max(0.05), (fb - 0.04).max(0.05)];
+                            let mut rev = 0.;
+                            for i in 0..3 {
+                                let d = ch.reverb[i].read(delays[i]);
+                                ch.reverb[i].write(dry + d * feedback[i]);
+                                rev += d;
+                            }
+                            ch.damp += (1. - fc * 0.92) * ((rev / 3.) - ch.damp);
+                            dry * 0.80 + ch.damp * 1.15
+                        }
+                        EqEffect::EightD => {
+                            let s = (phase + channel as f64 * std::f64::consts::PI).sin() as f32;
+                            dry * (1. - fb * (0.5 + 0.5 * s)) + other * fc
+                        }
+                        EqEffect::Surround => {
+                            let mid = (dry + other) * 0.5;
+                            let side = (dry - other) * 0.5;
+                            let wide = mid * (0.55 + fc * 0.9) + side * (1. + fa * 1.4);
+                            let delays = [0.0093, 0.0137, 0.0189];
+                            let mut rev = 0.;
+                            for i in 0..3 {
+                                let d = ch.reverb[i].read(fs * delays[i]);
+                                ch.reverb[i].write(dry + d * 0.25);
+                                rev += d;
+                            }
+                            wide * 0.85 + (rev / 3.) * fb * 0.9
+                        }
+                        EqEffect::Transparency => {
+                            let a = ch.states[0].run(coeffs[0], dry as f64);
+                            let b = ch.states[1].run(coeffs[1], a);
+                            let c = ch.states[2].run(coeffs[2], b);
+                            ch.states[3].run(coeffs[3], c) as f32
+                        }
+                        EqEffect::Robot => {
+                            let m = phase.sin() as f32;
+                            let ring = dry * (0.22 + 0.78 * fb * m);
+                            ring * (1. - fc) + dry * (fc + (1. - fb) * 0.3)
+                        }
+                        EqEffect::Vinyl => {
+                            let wow = phase.sin() as f32;
+                            let delayed = ch.chorus.read(fs * (0.018 + wow * fa * 0.006));
+                            ch.chorus.write(dry);
+                            // Sparse impulses through the same tone
+                            // filter: the surface noise of a worn record.
+                            crackle_seed = crackle_seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                            let tick = (crackle_seed >> 24) as f32 / 255.;
+                            let pop = if tick < fc * fc * 0.02 {
+                                ((crackle_seed >> 8) & 0xff) as f32 / 127.5 - 1.
+                            } else {
+                                0.
+                            };
+                            let lp = ch.states[0].run(coeffs[0], (delayed + pop * 0.6) as f64) as f32;
+                            (lp * 1.25).tanh() * 0.9
+                        }
+                        EqEffect::Wide => {
+                            let side = (dry - other) * 0.5;
+                            let hp = ch.states[0].run(coeffs[0], side as f64) as f32;
+                            let tone = ch.states[1].run(coeffs[1], hp as f64) as f32;
+                            dry + tone * fa * 2.2
+                        }
+                        EqEffect::Phaser => {
+                            let mut v = dry as f64;
+                            for i in 0..4 {
+                                v = ch.states[i].run(coeffs[i], v);
+                            }
+                            dry * 0.55 + v as f32 * 0.75
+                        }
+                        EqEffect::Distortion => {
+                            let shaped = (dry * fa).tanh() * 0.9;
+                            let lp = ch.states[0].run(coeffs[0], shaped as f64) as f32;
+                            dry * (1. - fc) + lp * fc
+                        }
+                        EqEffect::Tremolo => {
+                            let s = (phase + channel as f64 * std::f64::consts::PI * fc as f64).sin() as f32;
+                            dry * (1. - fb * (0.5 + 0.5 * s))
+                        }
+                    }
+                };
+                slot.crackle_seed = crackle_seed;
+                sig = dry + (wet - dry) * mix;
+            }
+            y = sig as f64;
         }
         y as f32 * self.preamp
     }
@@ -630,6 +957,12 @@ impl EqRuntime {
         let mut peak = 0f32;
         for (c, x) in frame.iter_mut().enumerate() {
             *x = self.process(c, *x);
+        }
+        if self.speed != 1.0 {
+            self.stretch.push(frame);
+            if !self.stretch.pop(frame) {
+                frame.fill(0.0);
+            }
         }
         if self.capture {
             self.shared.tap.push(frame);
@@ -642,8 +975,8 @@ impl EqRuntime {
             || self.count != 0
             || self.preamp != 1.
             || self.effect_mix > 0.001
-            || self.active_effect != EqEffect::None
-            || self.wanted_effect != self.active_effect
+            || !self.active_chain.is_empty()
+            || self.wanted_chain != self.active_chain
             || self.limit < 1.
             || peak > 1.
         {
@@ -715,7 +1048,9 @@ mod tests {
                     enabled: true,
                     gains: [gain; 12],
                     preamp: Some(6.),
-                    effect: EqEffect::None,
+                    chain: [EqEffect::None; 6],
+                    chain_len: 0,
+                    fxs: [[0.; 3]; 6],
                 });
             }
             if n == 30000 {
@@ -816,7 +1151,8 @@ mod tests {
         let eq = Arc::new(EqShared::new());
         let mut cfg = EqConfig::basic(true, [0.; 6]);
         cfg.preamp = Some(0.);
-        cfg.effect = EqEffect::Underwater;
+        cfg.chain[0] = EqEffect::Underwater;
+        cfg.chain_len = 1;
         eq.configure(cfg);
         let mut rt = EqRuntime::new(eq.clone(), 48000., 2);
         let low = sine_rms(48000., 180., &mut rt, 48000);
@@ -825,16 +1161,16 @@ mod tests {
         assert!(high < low * 0.15, "low={low} high={high}");
 
         let mut dry = cfg;
-        dry.effect = EqEffect::None;
+        dry.chain_len = 0;
         eq.configure(dry);
         rt.begin_buffer();
-        assert_eq!(rt.wanted_effect, EqEffect::None);
-        assert_eq!(rt.active_effect, EqEffect::Underwater);
+        assert!(rt.wanted_chain.is_empty());
+        assert_eq!(rt.active_chain, [EqEffect::Underwater]);
         assert!(rt.effect_mix > 0.5);
         for _ in 0..48000 {
             rt.process(0, 0.);
         }
-        assert_eq!(rt.active_effect, EqEffect::None);
+        assert!(rt.active_chain.is_empty());
         assert!(rt.effect_mix < 0.001);
         let restored = sine_rms(48000., 5000., &mut rt, 48000);
         assert!(restored > 0.15, "restored={restored}");
@@ -845,14 +1181,15 @@ mod tests {
         let eq = Arc::new(EqShared::new());
         let mut cfg = EqConfig::basic(true, [0.; 6]);
         cfg.preamp = Some(0.);
-        cfg.effect = EqEffect::UnderwaterWave;
+        cfg.chain[0] = EqEffect::UnderwaterWave;
+        cfg.chain_len = 1;
         eq.configure(cfg);
         let mut rt = EqRuntime::new(eq, 48000., 2);
-        let before = rt.fx_coeffs[0].b1;
+        let before = rt.slots[0].coeffs[0].b1;
         for _ in 0..12000 {
             rt.process(0, 0.);
         }
-        assert!((rt.fx_coeffs[0].b1 - before).abs() > 1e-5);
+        assert!((rt.slots[0].coeffs[0].b1 - before).abs() > 1e-5);
     }
 
     #[test]
@@ -862,7 +1199,7 @@ mod tests {
             let eq = Arc::new(EqShared::new());
             let mut cfg = EqConfig::basic(true, [0.; 6]);
             cfg.preamp = Some(0.);
-            cfg.effect = effect;
+            if effect == EqEffect::None { cfg.chain_len = 0; } else { cfg.chain[0] = effect; cfg.chain_len = 1; }
             eq.configure(cfg);
             let mut rt = EqRuntime::new(eq, 48000., 2);
             let mut diff = 0f64;

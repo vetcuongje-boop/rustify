@@ -262,11 +262,41 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+
+        // On platforms where no system fonts are reachable (notably iOS, where
+        // `load_system_fonts` finds nothing), the database would be empty and
+        // cosmic-text panics with "no default font found" the moment it shapes
+        // any text. Ship a fallback face so text always has at least one font
+        // to fall back to. The bundled fonts are only loaded when the system
+        // set is empty, so desktop and mobile keep using their native font.
+        let mut bundled_sans: Option<String> = None;
+        let mut bundled_mono: Option<String> = None;
+        if db.faces().count() == 0 {
+            const BUNDLED_SANS: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+            const BUNDLED_MONO: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
+            let before = db.faces().count();
+            db.load_font_data(BUNDLED_SANS.to_vec());
+            db.load_font_data(BUNDLED_MONO.to_vec());
+            for face in db.faces().skip(before) {
+                for (name, _) in &face.families {
+                    let name: String = name.to_string();
+                    let lower = name.to_lowercase();
+                    if lower.contains("mono") {
+                        bundled_mono.get_or_insert_with(|| name);
+                    } else {
+                        bundled_sans.get_or_insert_with(|| name);
+                    }
+                }
+            }
+        }
+
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
             |db: &fontdb::Database, names: &[&str]| names.iter().find(|n| has(db, n)).map(|n| n.to_string());
         // The platform's own interface font, so text matches other native apps.
+        // When the system has no usable font (e.g. iOS) we fall back to the
+        // bundled face, which is guaranteed to exist in the database.
         let sans = pick(
             &db,
             &[
@@ -281,11 +311,13 @@ impl TextEngine {
                 "Arial",
             ],
         )
+        .or_else(|| bundled_sans.clone())
         .unwrap_or_else(|| "sans-serif".into());
         let mono = pick(
             &db,
             &["SF Mono", "Cascadia Mono", "Consolas", "JetBrains Mono", "Menlo", "DejaVu Sans Mono"],
         )
+        .or_else(|| bundled_mono.clone())
         .unwrap_or_else(|| "monospace".into());
         let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
         let buffer = Buffer::new(&mut fonts, Metrics::new(16.0, 20.0));

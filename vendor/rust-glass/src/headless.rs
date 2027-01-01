@@ -68,6 +68,12 @@ impl Headless {
         self.gpu.describe()
     }
 
+    /// Keeps space free at the left, top, right and bottom, in points, as a phone does for its
+    /// camera and its system bars. It is what [`Context::safe`] leaves out.
+    pub fn set_insets(&mut self, insets: [f32; 4]) {
+        self.ctx.insets = insets;
+    }
+
     /// Advances time by `dt` seconds, runs one frame of `app` with `events` and
     /// renders it.
     pub fn step(&mut self, app: &mut dyn App, dt: f64, events: &[Event]) {
@@ -97,6 +103,7 @@ impl Headless {
             encode_ms: self.info.encode_ms,
             gpu_ms: self.info.gpu.gpu_ms_last,
             interval_ms: (dt * 1000.0) as f32,
+            ..Default::default()
         };
         self.info.last = last;
         self.info.peak = self.peaks.add(self.time, last);

@@ -116,7 +116,7 @@ impl Desk {
             .fill(screen, 0., Color::black(0.7));
         ctx.clear_focus_list();
         let area =
-            Rect::from_center_size(screen.center(), vec2(screen.width().min(470.) - 24., 224.));
+            Rect::from_center_size(ctx.safe.center(), vec2(screen.width().min(470.) - 24., 224.));
         let mut cancel_clicked = ctx.pressed_outside(area) || ctx.input.take_key(Key::Escape);
         let mut accepted = false;
         Panel::new("mix-confirm", area)

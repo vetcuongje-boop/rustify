@@ -72,26 +72,26 @@ mod tests {
     fn effects_survive_presets_and_output_switches() {
         let mut e = Extras::default();
         e.eq_enabled = true;
-        assert_eq!(e.eq_config().effect, EqEffect::None);
+        assert_eq!(e.eq_config().chain[0], EqEffect::None);
         e.eq_effect = EqEffect::Underwater.index() as u8;
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
         e.preset(2);
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
         let speakers = e.profile();
         e.switch_eq_output(Some("Headphones".into()));
         e.eq_effect = EqEffect::Reverb.index() as u8;
         let headphones = e.profile();
         e.switch_eq_output(None);
         assert_eq!(e.profile(), speakers);
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
         e.switch_eq_output(Some("Headphones".into()));
         assert_eq!(e.profile(), headphones);
-        assert_eq!(e.eq_config().effect, EqEffect::Reverb);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Reverb);
         let mut e: Extras = serde_json::from_slice(&serde_json::to_vec(&e).unwrap()).unwrap();
         e.validate_eq();
-        assert_eq!(e.eq_config().effect, EqEffect::Reverb);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Reverb);
         e.switch_eq_output(None);
-        assert_eq!(e.eq_config().effect, EqEffect::Underwater);
+        assert_eq!(e.eq_config().chain[0], EqEffect::Underwater);
     }
 
     #[test]
@@ -215,16 +215,69 @@ impl Extras {
         self.eq_enabled = p.enabled;
         self.eq_preset = p.preset.min(EQ_CUSTOM);
         self.eq_effect = EqEffect::from_index(p.effect as usize).index() as u8;
+        self.eq_chain = if p.effect > 0 { vec![p.effect] } else { Vec::new() };
         self.eq_name = p.name.filter(|n| {
             self.eq_saved
                 .iter()
                 .any(|(name, c)| name == n && *c == p.curve)
         });
     }
+    /// The active effect chain as indices: the stored multi-select,
+    /// or the legacy single effect while the chain is empty.
+    fn eq_chain_list(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for v in &self.eq_chain {
+            let i = *v as usize;
+            if i > 0 && i < EqEffect::ALL.len() && !out.contains(&i) {
+                out.push(i);
+            }
+        }
+        if out.is_empty() && self.eq_effect > 0 {
+            out.push(self.eq_effect as usize);
+        }
+        out.truncate(6);
+        out
+    }
     pub fn eq_config(&self) -> EqConfig {
         let mut cfg = self.profile().curve.config(self.eq_enabled);
-        cfg.effect = EqEffect::from_index(self.eq_effect as usize);
+        let list = self.eq_chain_list();
+        for (n, i) in list.iter().enumerate() {
+            cfg.chain[n] = EqEffect::from_index(*i);
+            cfg.fxs[n] = [self.fx_value(*i, 0), self.fx_value(*i, 1), self.fx_value(*i, 2)];
+        }
+        cfg.chain_len = list.len().min(6) as u8;
         cfg
+    }
+    /// A stored knob value, or its default while still untouched (0).
+    fn fx_value(&self, effect: usize, k: usize) -> f32 {
+        let knobs = EqEffect::from_index(effect).knobs();
+        let raw = self.eq_fx.get(effect * 3 + k).copied().unwrap_or(0.);
+        if raw != 0. && raw.is_finite() {
+            return raw;
+        }
+        // Two-knob files from older versions: pairs at even offsets.
+        if self.eq_fx.len() == 28 {
+            let legacy = self.eq_fx.get(effect * 2 + k).copied().unwrap_or(0.);
+            if legacy != 0. && legacy.is_finite() {
+                return legacy;
+            }
+        }
+        knobs[k].3
+    }
+    /// Stores a knob value, migrating a legacy two-knob layout first.
+    fn fx_store(&mut self, effect: usize, k: usize, v: f32) {
+        if self.eq_fx.len() == 28 {
+            let old = std::mem::take(&mut self.eq_fx);
+            self.eq_fx = vec![0.; 51];
+            for e in 0..14 {
+                self.eq_fx[e * 3] = old[e * 2];
+                self.eq_fx[e * 3 + 1] = old[e * 2 + 1];
+            }
+        }
+        if self.eq_fx.len() < 51 {
+            self.eq_fx.resize(51, 0.);
+        }
+        self.eq_fx[effect * 3 + k] = v;
     }
     pub fn validate_eq(&mut self) {
         self.restore_profile(self.profile());
@@ -280,6 +333,9 @@ pub struct Editor {
     deleting: Option<String>,
     last_press: Option<usize>,
     ignore_drag: Option<usize>,
+    fx_last: Option<(usize, usize)>,
+    fx_frozen: Option<(usize, usize)>,
+    knob_drag: Option<(usize, usize, f32, Vec2)>,
     manual: Option<f32>,
     redo: bool,
 }
@@ -293,6 +349,15 @@ fn effect_hint(e: EqEffect) -> &'static str {
         EqEffect::Echo => tr("Slapback echo with soft feedback"),
         EqEffect::Chorus => tr("Shimmering modulated stereo delay"),
         EqEffect::Reverb => tr("Cavernous reverb tail"),
+        EqEffect::EightD => tr("Round-the-head sound that circles as it plays"),
+        EqEffect::Surround => tr("Wide dome of sound around the music"),
+        EqEffect::Transparency => tr("Clear, open and airy, as if the headphones vanished"),
+        EqEffect::Robot => tr("Ring-modulated mechanical voice"),
+        EqEffect::Vinyl => tr("Worn vinyl warmth, wobble and gentle grit"),
+        EqEffect::Wide => tr("Stereo stretched wide, centre kept in place"),
+        EqEffect::Phaser => tr("Swirling filtered copies sweeping through the sound"),
+        EqEffect::Distortion => tr("Hot saturated drive with a taming tone control"),
+        EqEffect::Tremolo => tr("Pulsing volume that throbs with the beat"),
     }
 }
 fn signed(v: f32) -> String {
@@ -317,12 +382,18 @@ impl Desk {
         let top = low + if name_row { 48. } else { 0. };
         let view = top + if tiny && remote { 24. } else { 0. };
         let trim = if narrow && manual { 38. } else { 0. };
-        let card = ui.allocate(vec2(width, 446. + view + trim));
+        let fx_cols = ((w / 104.).floor() as usize).clamp(3, 6);
+        let fx_rows = (EqEffect::ALL.len() + fx_cols - 1) / fx_cols;
+        let knob_rows = self.extra.eq_chain_list().len().max(1) as f32;
+        let fx_extra = fx_rows as f32 * 36. + knob_rows * 98. + 24. - 36.;
+        let card = ui.allocate(vec2(width, 446. + view + trim + fx_extra));
         if !card.intersects(&ui.clip) {
             return;
         }
         let line = |y: f32, h: f32| sub(card, 16., y, w, h);
         let before = self.extra.profile();
+        let fx_before = self.extra.eq_fx.clone();
+        let chain_before = self.extra.eq_chain.clone();
         let mut persist = false;
         let mut held = false;
         surface(ui, card, 23., 0.);
@@ -483,7 +554,8 @@ impl Desk {
         let mut auto = !manual;
         let amp = self.player.equalizer().preamp_db();
         let auto_label = tr("Auto preamp");
-        let x = 72. + ui.ctx.measure(auto_label, 14., Weight::Semibold).x;
+        let x = (72. + ui.ctx.measure(auto_label, 14., Weight::Semibold).x)
+            .min((b.width() - 74.).max(150.));
         text(ui, sub(b, 60., 0., x - 60., 36.), auto_label, 14., Weight::Semibold, WHITE);
         if switch(ui, "auto-preamp", sub(b, 0., 0., x - 8., 36.), &mut auto, auto_label) {
             if auto {
@@ -493,7 +565,7 @@ impl Desk {
             self.extra.edited();
         }
         let mut value = self.extra.eq_preamp.unwrap_or(amp);
-        text(ui, sub(b, x, 0., 68., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
+        text(ui, sub(b, x + 2., 0., 64., 36.), &format!("{} dB", signed(value)), 14., Weight::Medium, WHITE);
         if manual {
             let a = if narrow { sub(b, 0., 38., w, 32.) } else { sub(b, x + 68., 2., (w - x - 174.).min(320.), 32.) };
             let r = ui.in_rect("eq-trim", a, |ui| {
@@ -507,7 +579,7 @@ impl Desk {
             }
         }
         // The switch says it too where there is no room.
-        if self.extra.eq_enabled || !tiny {
+        if x + 170. <= b.width() && (self.extra.eq_enabled || !tiny) {
             right(
                 ui,
                 sub(b, w - 98., 0., 98., 36.),
@@ -520,17 +592,47 @@ impl Desk {
 
         let b = line(392. + view + trim, 36.);
         text(ui, sub(b, 0., 0., 52., 36.), tr("Effect"), 14., Weight::Semibold, WHITE);
-        let mut effect = EqEffect::from_index(self.extra.eq_effect as usize).index();
-        let effect_names: Vec<&str> = EqEffect::ALL.iter().map(|e| tr(e.label())).collect();
-        if picker(ui, "eq-effect", sub(b, 60., 0., 172., 36.), &mut effect, &effect_names) {
-            self.extra.eq_effect = effect as u8;
+        let chain_now = self.extra.eq_chain_list();
+        let bw = (w - 60. - (fx_cols as f32 - 1.) * 6.) / fx_cols as f32;
+        for (i, e) in EqEffect::ALL.iter().enumerate() {
+            let at = sub(b, 60. + (i % fx_cols) as f32 * (bw + 6.), (i / fx_cols) as f32 * 36., bw, 30.);
+            let in_chain = if i == 0 { chain_now.is_empty() } else { chain_now.contains(&i) };
+            if chip(ui, ("eq-fx", i), at, tr(e.label()), 12.5, in_chain) {
+                if i == 0 {
+                    self.extra.eq_chain.clear();
+                    self.extra.eq_effect = 0;
+                } else if in_chain {
+                    self.extra.eq_chain.retain(|v| *v as usize != i);
+                    self.extra.eq_effect = self.extra.eq_chain.first().copied().unwrap_or(0);
+                } else if chain_now.len() >= 6 {
+                    ui.ctx.toast(Some(Icon::Sliders), tr("At most 6 effects"));
+                } else {
+                    self.extra.eq_chain.push(i as u8);
+                    self.extra.eq_effect = self.extra.eq_chain.first().copied().unwrap_or(0);
+                }
+            }
         }
-        let fx = EqEffect::ALL.get(effect).copied().unwrap_or(EqEffect::None);
+        let chain_fx: Vec<EqEffect> = {
+            let list = self.extra.eq_chain_list();
+            if list.is_empty() {
+                vec![EqEffect::None]
+            } else {
+                list.iter().map(|i| EqEffect::from_index(*i)).collect()
+            }
+        };
+        let fx = chain_fx[0];
         let fx_color = if fx != EqEffect::None && self.extra.eq_enabled { accent_color() } else { MUTED };
-        text(ui, sub(b, 244., 0., if tiny { 0. } else { (w - 244.).max(0.) }, 36.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
+        {
+            let ky = b.top() + fx_rows as f32 * 36. + 14.;
+            for (n, e) in chain_fx.iter().enumerate() {
+                held |= self.fx_knobs(ui, *e, ky + n as f32 * 98.);
+            }
+        }
+        text(ui, sub(b, 60., fx_rows as f32 * 36. + chain_fx.len() as f32 * 98. + 16., w - 60., 24.), effect_hint(fx), 12.5, Weight::Regular, fx_color);
 
-        if before != self.extra.profile() {
-            if !self.v.eq.dragging {
+        let profile_changed = before != self.extra.profile();
+        if profile_changed || fx_before != self.extra.eq_fx || chain_before != self.extra.eq_chain {
+            if profile_changed && !self.v.eq.dragging {
                 self.v.eq.undo = Some(before);
                 self.v.eq.redo = swapping && !self.v.eq.redo;
             }
@@ -543,6 +645,104 @@ impl Desk {
         if persist {
             self.save()
         }
+    }
+
+    /// Two draggable knobs for the chosen effect's parameters, pulled
+    /// vertically like the band faders; double-click (or right-click, or
+    /// Delete while focused) returns a knob to its default, stored as 0.
+    fn fx_knobs(&mut self, ui: &mut Ui, fx: EqEffect, ky: f32) -> bool {
+        let idx = fx.index();
+        let mut held = false;
+        for k in 0..3 {
+            let (label, min, max, dflt) = fx.knobs()[k];
+            let avail = ui.available_width();
+            let pitch = ((avail - 80.) * 0.5).clamp(62., 104.);
+            let cx = avail * 0.5 - pitch + k as f32 * pitch - 16.;
+            let id = ui.make_id(("eq-knob", idx, k));
+            let hit = Rect::from_center_size(vec2(cx + 16., ky + 21.), vec2(72., 84.));
+            let r = ui.interact(id, hit, Sense::Drag);
+            ui.ctx.focusable(id);
+            let mut v = self.extra.fx_value(idx, k);
+            if r.pressed {
+                let reset = r.double_clicked && self.v.eq.fx_last == Some((idx, k));
+                self.v.eq.fx_last = Some((idx, k));
+                if reset {
+                    self.extra.fx_store(idx, k, 0.);
+                    self.v.eq.fx_frozen = Some((idx, k));
+                    v = dflt;
+                }
+                if let Some(p) = r.pointer {
+                    self.v.eq.knob_drag = Some((idx, k, v, p));
+                }
+            }
+            if !r.held && self.v.eq.fx_frozen == Some((idx, k)) {
+                self.v.eq.fx_frozen = None;
+            }
+            if !r.held && self.v.eq.knob_drag.is_some_and(|(di, dk, _, _)| di == idx && dk == k) {
+                self.v.eq.knob_drag = None;
+            }
+            if r.secondary_clicked {
+                self.extra.fx_store(idx, k, 0.);
+                v = dflt;
+            } else if self.v.eq.fx_frozen == Some((idx, k)) {
+                v = dflt;
+            } else if r.held || r.pressed {
+                // Rotary feel by relative travel: grab anywhere on the
+                // knob and pull up (or right) to raise, down (or left)
+                // to lower; about 180px of travel for the whole range,
+                // and the value never jumps to wherever the finger lands.
+                if let Some((di, dk, start_v, start_p)) = self.v.eq.knob_drag {
+                    if di == idx && dk == k {
+                        if let Some(p) = r.pointer {
+                            let travel = (start_p.y - p.y) + (p.x - start_p.x) * 0.5;
+                            v = start_v + travel / 180. * (max - min);
+                        }
+                    }
+                }
+            }
+            if r.focused {
+                let step = (max - min) / 20.;
+                if ui.ctx.input.take_key(Key::Up) || ui.ctx.input.take_key(Key::Right) {
+                    v += step;
+                }
+                if ui.ctx.input.take_key(Key::Down) || ui.ctx.input.take_key(Key::Left) {
+                    v -= step;
+                }
+                if ui.ctx.input.take_key(Key::Delete) {
+                    self.extra.fx_store(idx, k, 0.);
+                    v = dflt;
+                }
+            }
+            v = v.clamp(min, max);
+            if v != self.extra.fx_value(idx, k) {
+                self.extra.fx_store(idx, k, v);
+            }
+            if r.hovered || r.held {
+                ui.ctx.cursor = rust_glass::context::Cursor::Grab;
+            }
+            if let Some(n) = ui.access(id, rust_glass::accessibility::Role::Slider, hit) {
+                n.label(tr(label)).numeric(v as f64, min as f64, max as f64, Some(((max - min) / 20.) as f64));
+            }
+            held |= r.held;
+            // The knob: a disc, two end stops and a needle. The needle
+            // springs to its value, so preset hops land softly.
+            let norm = ui
+                .ctx
+                .animate(id.with("show"), ((v - min) / (max - min)).clamp(0., 1.), Tuning::new(0.20, 0.92));
+            let ang = (-135f32 + 270. * norm).to_radians();
+            let c = vec2(cx + 16., ky + 21.);
+            let mut p = ui.painter();
+            p.fill(Rect::from_center_size(c, vec2(36., 36.)), Corner::Capsule, Color::white(0.10));
+            let tip = |a: f32, len: f32| c + vec2(a.sin(), -a.cos()) * len;
+            let stop = 135f32.to_radians();
+            p.line(tip(-stop, 14.), tip(-stop, 20.), 2., MUTED);
+            p.line(tip(stop, 14.), tip(stop, 20.), 2., MUTED);
+            p.line(c, tip(ang, 14.), 2.5, accent_color());
+            center(ui, sub(hit, 0., 56., 72., 18.), tr(label), 11.5, Weight::Medium, muted_color());
+            let pct = format!("{:.0}%", norm * 100.);
+            center(ui, sub(hit, 0., 72., 72., 16.), &pct, 11., Weight::Regular, MUTED);
+        }
+        held
     }
 
     fn preset_editor(&mut self, ui: &mut Ui, a: Rect) -> bool {

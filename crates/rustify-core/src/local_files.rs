@@ -2,7 +2,7 @@
 //! conversion to playable [`Track`] values. Decoding itself lives in
 //! `rustify-audio::decode_file` (Symphonia: MP3/AAC/FLAC/Ogg/WAV).
 
-use crate::catalog::{AlbumRef, ArtistRef, Track};
+use crate::catalog::{AlbumRef, ArtistRef, ImageSet, ImageSource, Track};
 use crate::error::SpotifyError;
 use crate::user_data::data_dir;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "oga", "wav", "m4a", "aac"];
+const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "mp4", "m4v"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalFile {
@@ -22,6 +22,106 @@ pub struct LocalFile {
     pub artist: String,
     pub album: String,
     pub duration_ms: u64,
+    /// Container written upper-case ("MP3", "FLAC", …). Empty on registries
+    /// written before the badge existed; filled lazily by [`backfill`].
+    #[serde(default)]
+    pub format: String,
+    /// Estimated bitrate in kbit/s from file size and duration. 0 is unknown.
+    #[serde(default)]
+    pub bitrate_kbps: u32,
+    #[serde(default)]
+    pub size_bytes: u64,
+    /// `rustify-cover:<path>` source of artwork extracted from the file, or
+    /// empty when the file carries none.
+    #[serde(default)]
+    pub art: String,
+}
+
+/// The short quality badge of a file, e.g. "MP3 320 kbps": the format, plus
+/// its bitrate rounded to the nearest standard tier, so the best and the
+/// weakest copies in a folder are told apart at a glance.
+pub fn quality_badge(format: &str, bitrate_kbps: u32) -> String {
+    if format.is_empty() {
+        return String::new();
+    }
+    if bitrate_kbps == 0 || matches!(format, "FLAC" | "WAV") {
+        return format.to_string();
+    }
+    const TIERS: [u32; 6] = [320, 256, 192, 160, 128, 96];
+    let nearest = TIERS
+        .iter()
+        .min_by_key(|t| t.abs_diff(bitrate_kbps))
+        .copied()
+        .unwrap_or(bitrate_kbps);
+    let shown = if nearest.abs_diff(bitrate_kbps) * 8 <= nearest {
+        nearest
+    } else {
+        bitrate_kbps
+    };
+    format!("{format} {shown} kbps")
+}
+
+fn file_facts(path: &Path, duration_ms: u64) -> (String, u32, u64) {
+    let format = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_uppercase())
+        .unwrap_or_default();
+    let size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let bitrate_kbps = if duration_ms > 0 && size_bytes > 0 {
+        ((size_bytes * 8) / duration_ms).min(u32::MAX as u64) as u32
+    } else {
+        0
+    };
+    (format, bitrate_kbps, size_bytes)
+}
+
+/// Writes the artwork embedded in `path` into the covers folder once and
+/// returns its `rustify-cover:` source. `None` when the file has none.
+fn extract_art(path: &Path) -> Option<String> {
+    let covers = data_dir().join("covers");
+    let target = covers.join(format!("local-{}.img", path_hash(path)));
+    if target.is_file() {
+        return Some(format!("rustify-cover:{}", target.display()));
+    }
+    // Files without artwork keep their answer in a marker, so a folder of
+    // bare rips is probed once, not on every visit.
+    let marker = covers.join(format!("local-{}.none", path_hash(path)));
+    if marker.is_file() {
+        return None;
+    }
+    let bytes = rustify_audio::local::probe_embedded_cover(path);
+    match bytes {
+        Some(bytes) if !bytes.is_empty() && bytes.len() <= 8 * 1024 * 1024 => {
+            fs::create_dir_all(&covers).ok()?;
+            fs::write(&target, bytes).ok()?;
+            Some(format!("rustify-cover:{}", target.display()))
+        }
+        _ => {
+            let _ = fs::create_dir_all(&covers);
+            let _ = fs::write(&marker, b"");
+            None
+        }
+    }
+}
+
+/// Fills the badge facts and artwork of entries scanned before they existed.
+/// Returns whether anything changed.
+fn backfill(files: &mut [LocalFile]) -> bool {
+    let mut changed = false;
+    for f in files {
+        if f.format.is_empty() {
+            (f.format, f.bitrate_kbps, f.size_bytes) = file_facts(&f.path, f.duration_ms);
+            changed = true;
+        }
+        if f.art.is_empty() {
+            if let Some(art) = extract_art(&f.path) {
+                f.art = art;
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 impl LocalFile {
@@ -34,25 +134,49 @@ impl LocalFile {
                 name: self.artist.clone(),
             }]
         };
+        let badge = quality_badge(&self.format, self.bitrate_kbps);
+        // The subtitle leads with the format badge, so a folder of mixed
+        // copies reads MP3 320 next to MP3 128 at a glance. "Local Files" is
+        // the filename parser's shrug for an unknown artist, not a name.
+        let unknown = self.artist.is_empty() || self.artist == "Local Files";
+        let artist_names = match (unknown, badge.is_empty()) {
+            (true, true) => "Unknown artist".to_string(),
+            (true, false) => badge.clone(),
+            (false, true) => self.artist.clone(),
+            (false, false) => format!("{badge} · {}", self.artist),
+        };
+        let album_name = if badge.is_empty() {
+            self.album.clone()
+        } else if self.album.is_empty() {
+            badge.clone()
+        } else {
+            format!("{} · {badge}", self.album)
+        };
         Track {
             uri: self.uri.clone(),
             title: self.title.clone(),
             artists,
-            artist_names: if self.artist.is_empty() {
-                "Unknown artist".into()
-            } else {
-                self.artist.clone()
-            },
-            album: if self.album.is_empty() {
+            artist_names,
+            album: if album_name.is_empty() {
                 None
             } else {
                 Some(AlbumRef {
                     uri: String::new(),
-                    name: self.album.clone(),
+                    name: album_name,
                 })
             },
             duration_ms: self.duration_ms,
-            art: Default::default(),
+            art: if self.art.is_empty() {
+                ImageSet::default()
+            } else {
+                ImageSet {
+                    sources: vec![ImageSource {
+                        url: self.art.clone(),
+                        width: None,
+                        height: None,
+                    }],
+                }
+            },
             color: None,
             playable: true,
             explicit: false,
@@ -77,7 +201,16 @@ pub fn load_registry_from(path: &Path) -> Vec<LocalFile> {
 }
 
 pub fn load_registry() -> Vec<LocalFile> {
-    load_registry_from(&registry_path())
+    #[allow(unused_mut)]
+    let mut files = load_registry_from(&registry_path());
+    #[cfg(target_os = "ios")]
+    for f in &mut files {
+        f.path = crate::user_data::moved(&f.path.to_string_lossy()).into();
+        if let Some(inner) = f.art.strip_prefix("rustify-cover:") {
+            f.art = format!("rustify-cover:{}", crate::user_data::moved(inner));
+        }
+    }
+    files
 }
 
 pub fn save_registry_to(path: &Path, files: &[LocalFile]) -> Result<(), SpotifyError> {
@@ -164,14 +297,21 @@ fn local_file_from_path(path: &Path, existing: &HashSet<String>) -> LocalFile {
         .and_then(|s| s.to_str())
         .unwrap_or("Unknown")
         .to_string();
-    let (artist, title) = parse_stem(&stem);
-    let album = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|n| n.to_str())
-        .unwrap_or("Local Files")
-        .to_string();
+    let (file_artist, file_title) = parse_stem(&stem);
+    // The file's own tags win over the filename: plenty of folders name
+    // their rips by track number alone.
+    let (tag_title, tag_artist, tag_album) = rustify_audio::probe_tags(path);
+    let title = tag_title.unwrap_or(file_title);
+    let artist = tag_artist.unwrap_or(file_artist);
+    let album = tag_album.unwrap_or_else(|| {
+        path.parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("Local Files")
+            .to_string()
+    });
     let duration_ms = rustify_audio::probe_duration_ms(path).unwrap_or(0);
+    let (format, bitrate_kbps, size_bytes) = file_facts(path, duration_ms);
     let mut uri = make_uri(&artist, &album, &title, duration_ms);
     if existing.contains(&uri) {
         uri = format!("{uri}:{}", path_hash(path));
@@ -183,6 +323,10 @@ fn local_file_from_path(path: &Path, existing: &HashSet<String>) -> LocalFile {
         artist,
         album,
         duration_ms,
+        format,
+        bitrate_kbps,
+        size_bytes,
+        art: extract_art(path).unwrap_or_default(),
     }
 }
 
@@ -237,7 +381,11 @@ pub fn track_for_uri(uri: &str) -> Option<Track> {
 }
 
 pub fn all_tracks() -> Vec<Track> {
-    load_registry().iter().map(LocalFile::as_track).collect()
+    let mut files = load_registry();
+    if backfill(&mut files) {
+        let _ = save_registry(&files);
+    }
+    files.iter().map(LocalFile::as_track).collect()
 }
 
 /// Probe embedded artwork only on a caller-selected local path.
@@ -290,6 +438,10 @@ mod tests {
             artist: "A".into(),
             album: "Alb".into(),
             duration_ms: 100,
+            format: "MP3".into(),
+            bitrate_kbps: 320,
+            size_bytes: 4000,
+            art: String::new(),
         }];
         save_registry_to(&path, &files).unwrap();
         let loaded = load_registry_from(&path);

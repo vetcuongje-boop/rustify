@@ -73,10 +73,10 @@ impl PressEffect {
         // so labels that grow with the surface do not shake on the way down.
         let mut shaped = s.press.step(
             if held { if inside { 1.0 } else { 0.55 } } else { 0.0 },
-            response.tuning(if held { Tuning::new(0.24, 0.78) } else { Tuning::new(0.40, 0.80) }),
+            response.tuning(if held { Tuning::new(0.20, 0.55) } else { Tuning::new(0.34, 0.42) }),
             dt,
         );
-        shaped |= s.pull.step(pull, response.tuning(Tuning::new(if held { 0.16 } else { 0.42 }, 0.62)), dt);
+        shaped |= s.pull.step(pull, response.tuning(Tuning::new(if held { 0.16 } else { 0.38 }, if held { 0.50 } else { 0.45 })), dt);
         if held && let Some(p) = r.pointer {
             if r.pressed || s.glow.value < 0.05 {
                 s.glow_at = p - rest.center();
@@ -100,7 +100,7 @@ impl PressEffect {
 
         let size = rest.size();
         // Grow by a fixed amount rather than a factor, so wide controls do not balloon.
-        let grow = (size.y * 0.16).min(7.0) * s.press.value * motion;
+        let grow = (size.y * 0.20).min(9.0) * s.press.value * motion;
         let p = s.pull.value() * motion;
         let stretch = vec2(p.x.abs() * 0.55 - p.y.abs() * 0.22, p.y.abs() * 0.55 - p.x.abs() * 0.22);
         let rect = Rect::from_center_size(
@@ -112,7 +112,7 @@ impl PressEffect {
             rect: if shaped || held { rect } else { rest },
             // Content never shrinks below its size at rest, even while the
             // surface gives a little past it.
-            scale: 1.0 + grow.max(0.0) / size.y.max(1.0) * 0.45,
+            scale: 1.0 + grow.max(0.0) / size.y.max(1.0) * 0.6,
             amount: s.press.value,
             hover: s.hover.value,
             bend: p.x * 0.018,
@@ -123,13 +123,15 @@ impl PressEffect {
         }
     }
 
-    /// Applies the effect to the glass of the widget.
+    /// Applies the effect to the glass of the widget. A press lights the
+    /// surface up: a little brighter, a little more refraction, and only a
+    /// whisper more shadow, so the control reads as lit rather than dirty.
     pub fn apply(&self, glass: &mut Glass) {
         let press = self.amount.max(0.0);
-        glass.brightness = 0.02 * press;
+        glass.brightness = 0.07 * press;
         glass.glow = self.glow;
         glass.light_bend = self.bend;
-        glass.material.refraction *= 1.0 + 0.25 * press;
-        glass.material.shadow *= 1.0 + 0.35 * press;
+        glass.material.refraction *= 1.0 + 0.12 * press;
+        glass.material.shadow *= 1.0 + 0.10 * press;
     }
 }

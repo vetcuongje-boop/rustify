@@ -7,10 +7,10 @@ mod mark;
 mod thought;
 use thought::{Action, Thought};
 
-const MINT: Color = Color::hex(0x19e68c);
-const ICE: Color = Color::hex(0xd2e6ff);
-const BLUE: Color = Color::hex(0x2860ba);
-const DEEP: Color = Color::hex(0x153f82);
+const MINT: Color = Color::hex(0x8c8c8c);
+const ICE: Color = Color::hex(0xe0e0e0);
+const BLUE: Color = Color::hex(0x545454);
+const DEEP: Color = Color::hex(0x3b3b3b);
 const PICK: &str = "Let DJ pick";
 const SEND_TIME: f64 = 0.48;
 const SUGGESTIONS: &[&str] = &[
@@ -291,7 +291,7 @@ mod tests {
             assert!(!host.ctx.access_nodes().iter().any(|n| n.expanded.is_some()));
             save(&mut host, "canceled");
             if width == 340 && scale == 1 {
-                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish] {
+                for lang in [i18n::Language::German, i18n::Language::Polish, i18n::Language::Spanish, i18n::Language::Vietnamese] {
                     i18n::set(lang);
                     app.0.dj.suggestion = 3;
                     app.0.dj.show_prompt(host.ctx.time, tr("Late night synthwave"));
@@ -757,12 +757,12 @@ impl Desk {
         };
         let home = self.dj.anchor;
         let layer = ctx.layer(id, Order::Popover);
-        let screen = ctx.screen;
+        let screen = ctx.safe;
         let margin = 14.;
         let gap = (home.height() * 0.36).clamp(5., 12.);
         let w = 452f32.min((screen.width() - 2. * margin).max(1.));
         let desired = (screen.height() - 171.).clamp(340., 404.);
-        let above_room = (home.top() - gap - margin).max(0.);
+        let above_room = (home.top() - gap - margin - screen.top()).max(0.);
         let below_room = (screen.bottom() - margin - home.bottom() - gap).max(0.);
         let above = if above_room >= desired {
             true
@@ -773,13 +773,13 @@ impl Desk {
         };
         let h = if above { above_room } else { below_room }.clamp(1., desired);
         let x = (home.center().x - w * 0.5)
-            .clamp(margin, (screen.right() - w - margin).max(margin));
+            .clamp(screen.left() + margin, (screen.right() - w - margin).max(screen.left() + margin));
         let y = if above {
             home.top() - gap - h
         } else {
             home.bottom() + gap
         }
-        .clamp(margin, (screen.bottom() - margin - h).max(margin));
+        .clamp(screen.top() + margin, (screen.bottom() - margin - h).max(screen.top() + margin));
         let target = rect(x, y, w, h);
         let (a, radius, fuse) = liquid_panel(home, target, above, t);
         let spread = smoothstep(0.24, 0.94, t);
@@ -789,7 +789,7 @@ impl Desk {
         let speaks = self.audio.now_playing.as_ref().is_some_and(|t| t.narration.is_some());
         let over = ctx.input.pointer.is_some_and(|p| home.contains(p));
         let lit = ctx.animate_bool(id.with("lit"), self.dj.open || speaks || over, Tuning::SMOOTH).clamp(0., 1.).max(t);
-        let tint = Color::hex(0x095bb5).fade(0.88 * lit);
+        let tint = Color::hex(0x5c5c5c).fade(0.88 * lit);
         let flat = ctx.theme.flat.is_some();
         let panel_fade = smoothstep(0.0, 0.24, t);
         let mut shapes = vec![GlassShape::new(home, Corner::Capsule).tint(Some(tint))];
@@ -809,7 +809,7 @@ impl Desk {
                 a,
                 radius,
                 BLUE,
-                Color::hex(0x1e4f9b),
+                Color::hex(0x4d4d4d),
                 vec2(0.24, 1.),
             );
             ui.opacity = 1.;
@@ -839,7 +839,7 @@ impl Desk {
                     a,
                     radius,
                     BLUE.fade(0.66 * spread),
-                    Color::hex(0x1e4f9b).fade(0.86 * spread),
+                    Color::hex(0x4d4d4d).fade(0.86 * spread),
                     vec2(0.24, 1.),
                 );
             }
@@ -933,8 +933,8 @@ impl Desk {
         ui.painter().gradient(
             visual,
             Corner::Capsule,
-            Color::hex(0x398dff).fade(0.36 * lit * (1. - fuse / 36.)),
-            Color::hex(0x0350aa).fade(0.55 * lit * (1. - fuse / 36.)),
+            Color::hex(0x8a8a8a).fade(0.36 * lit * (1. - fuse / 36.)),
+            Color::hex(0x3d3d3d).fade(0.55 * lit * (1. - fuse / 36.)),
             vec2(0.3, 1.),
         );
         if hov > 0.002 {
@@ -1134,6 +1134,9 @@ impl Desk {
         });
         ui.ctx.theme.accent = accent;
         self.dj.editing = self.dj.open && r.focused;
+        if hide_keyboard_key(ui, "dj-hide-kb", r.rect, r.focused, false) {
+            ui.ctx.set_focus(None);
+        }
         let ready = !busy && !self.dj.draft.trim().is_empty();
         let t = ui
             .ctx

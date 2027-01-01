@@ -35,7 +35,7 @@ impl Desk {
         if upper == "FACEBOOK" {
             let mut p = ui.painter();
             p.fill(a.shrink(1.), Corner::Capsule, c);
-            p.icon(a.center(), size, Icon::Facebook, Color::hex(0x08070c));
+            p.icon(a.center(), size, Icon::Facebook, Color::hex(0x080808));
             return;
         }
         let icon = match upper.as_str() {
@@ -318,9 +318,10 @@ impl Desk {
             return;
         };
         let screen = ctx.screen;
-        let w = (screen.width() - 96.).clamp(540., 880.);
-        let h = (screen.height() - 76.).clamp(480., 760.);
-        let area = Rect::from_center_size(screen.center(), vec2(w, h));
+        let safe = ctx.safe;
+        let w = (safe.width() - 96.).clamp(540., 880.).min(safe.width() - 16.);
+        let h = (safe.height() - 76.).clamp(480., 760.).min(safe.height() - 16.);
+        let area = Rect::from_center_size(safe.center(), vec2(w, h));
         let reduce = self.extra.reduce;
         let now = ctx.time;
         let closing = m.closing_at.is_some();
@@ -373,8 +374,8 @@ impl Desk {
                 ui.painter().gradient(
                     full,
                     30.,
-                    Color::hex(0x17161e).fade(0.78),
-                    Color::hex(0x050507).fade(0.86),
+                    Color::hex(0x171717).fade(0.78),
+                    Color::hex(0x050505).fade(0.86),
                     vec2(0.18, 1.),
                 );
                 ui.painter().stroke(full, 30., 1., Color::white(0.14));

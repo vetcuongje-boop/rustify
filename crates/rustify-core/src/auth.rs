@@ -220,7 +220,6 @@ async fn dpop_refresh(
 /// the device authorization flow.
 pub async fn refresh_plain(refresh_token: &str) -> Result<RefreshedToken, SpotifyError> {
     let client = crate::proxy::client_builder()
-        .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .build()?;
     let body = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}",
@@ -563,7 +562,6 @@ async fn post_token(
         CLIENT_ID
     );
     let client = crate::proxy::client_builder()
-        .user_agent(crate::client::SPOTIFY_USER_AGENT)
         .build()?;
     let resp = client
         .post(TOKEN_URL)

@@ -47,10 +47,15 @@ mod raster;
 pub mod headless;
 pub mod icon;
 pub mod input;
+#[cfg(target_os = "ios")]
+mod ios;
+#[cfg(target_os = "ios")]
+pub use ios::{pick_audio_files, take_picked_files};
 pub mod material;
 pub mod paint;
 pub mod text;
 pub mod theme;
+mod touch;
 pub mod ui;
 pub mod widgets;
 
@@ -70,6 +75,23 @@ pub use theme::{Surface, Theme};
 pub use ui::{Ui, Widget};
 /// The windowing library rust-glass runs on, for [`App::window_created`].
 pub use winit;
+/// The major version of iOS the app runs on, so appearance code can use what
+/// the system itself offers (liquid glass edges from iOS 26). 0 elsewhere.
+#[cfg(target_os = "ios")]
+pub use ios::os_major;
+/// The major version of iOS the app runs on. Always 0 off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn os_major() -> u32 {
+    0
+}
+/// Presents the system share sheet for a package file (an IPA on iOS), so the
+/// installer apps that registered for it can open it. A no-op off iOS.
+#[cfg(target_os = "ios")]
+pub use ios::open_package_file;
+/// Presents the system share sheet for a package file. Off iOS there is no
+/// share sheet to present, so this does nothing.
+#[cfg(not(target_os = "ios"))]
+pub fn open_package_file(_path: &str) {}
 
 /// Everything an app usually needs: `use rust_glass::prelude::*;`
 pub mod prelude {

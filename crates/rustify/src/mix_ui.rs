@@ -14,10 +14,10 @@ use rustify_player::{Blend, Curve, EqBlend, FilterBlend, VolumeBlend};
 use std::hash::Hash;
 
 const CARD_BG: u32 = 0x1f1f1f;
-const GREEN: u32 = 0x1ed760;
-const CYAN: u32 = 0x39b8e8;
-const YELLOW: u32 = 0xf8c828;
-const PURPLE: u32 = 0xef97ff;
+const GREEN: u32 = 0x969696;
+const CYAN: u32 = 0x929292;
+const YELLOW: u32 = 0xb8b8b8;
+const PURPLE: u32 = 0xa1a1a1;
 
 fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool) -> bool {
     let (r, h) = hit(ui, key, a, label);
@@ -27,7 +27,7 @@ fn green_button(ui: &mut Ui, key: impl Hash, a: Rect, label: &str, enabled: bool
         a
     };
     let bg = if enabled {
-        Color::hex(GREEN).lerp(Color::hex(0x3be478), h)
+        Color::hex(GREEN).lerp(Color::hex(0xa8a8a8), h)
     } else {
         Color::hex(0x174c2c)
     };

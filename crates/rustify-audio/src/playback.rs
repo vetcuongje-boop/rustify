@@ -639,6 +639,8 @@ enum Stream {
     Device {
         _stream: cpal::Stream,
         _device: cpal::Device,
+        #[cfg(target_os = "ios")]
+        stops: u32,
     },
 }
 
@@ -657,6 +659,8 @@ impl Output {
                 return Ok(Self::Server(server, sink.map(str::to_owned)));
             }
         }
+        #[cfg(target_os = "ios")]
+        crate::session::activate();
         let host = cpal::default_host();
         // A chosen device that is unplugged must not leave the player silent.
         let device = id
@@ -760,6 +764,8 @@ impl Output {
                 Ok(Stream::Device {
                     _stream: stream,
                     _device: device,
+                    #[cfg(target_os = "ios")]
+                    stops: crate::session::stops(),
                 })
             }
         }
@@ -1371,6 +1377,8 @@ impl Player {
             Stream::Silent { .. } => false,
             #[cfg(target_os = "linux")]
             Stream::Server(stream) => stream.is_lost(),
+            #[cfg(target_os = "ios")]
+            Stream::Device { stops, .. } if *stops != crate::session::stops() => true,
             Stream::Device { .. } => self.lost.load(Ordering::Relaxed),
         }
     }

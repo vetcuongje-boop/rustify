@@ -43,6 +43,19 @@ pub struct Modifiers {
     pub command: bool,
 }
 
+/// What a finger does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    /// It touched the screen.
+    Down,
+    /// It moved.
+    Move,
+    /// It was lifted.
+    Up,
+    /// The system took it away, for a gesture of its own.
+    Cancel,
+}
+
 /// Something that happened since the last frame. Positions are in points.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -54,6 +67,18 @@ pub enum Event {
     PointerDown,
     /// The primary button or a touch went up.
     PointerUp,
+    /// The primary button is no longer down and what it was pressed on is let go without a click.
+    PointerCancel,
+    /// A finger on a touch screen. It reaches widgets as pointer and scroll input: a tap
+    /// clicks, moving over a scroll area scrolls it, and holding still is a secondary click.
+    Touch {
+        /// Tells fingers apart while they are down.
+        id: u64,
+        /// What it does.
+        phase: TouchPhase,
+        /// Where it is.
+        at: Vec2,
+    },
     /// The secondary button went down.
     SecondaryDown,
     /// The mouse back (X1) button was pressed.
@@ -183,6 +208,13 @@ impl Input {
                         self.down = false;
                     }
                 }
+                Event::PointerCancel => {
+                    self.down = false;
+                    self.pressed = false;
+                    self.deferred_up = false;
+                }
+                // Replaced by the others before they get here.
+                Event::Touch { .. } => {}
                 Event::SecondaryDown => self.secondary_clicked = true,
                 Event::Back => self.back = true,
                 Event::Forward => self.forward = true,
