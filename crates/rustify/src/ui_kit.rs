@@ -1276,8 +1276,8 @@ pub fn splash(ctx: &mut Context) {
     let fade = if p < 0.55 { 1. } else { 1. - (p - 0.55) / 0.45 };
     let id = Id::new("splash");
     let layer = ctx.layer(id, Order::Modal);
-    let mut ui = Ui::new(ctx, layer, id, ctx.screen);
     let s = ctx.screen;
+    let mut ui = Ui::new(ctx, layer, id, s);
     ui.painter().fill(s, 0., Color::hex(0x0a0a0a).alpha(0.94 * fade));
     let c = s.center();
     let acc = accent_color();
