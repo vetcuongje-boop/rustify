@@ -168,7 +168,13 @@ pub struct WatchVideo {
     id: String,
     /// The video whose sound was started, so it starts only once.
     pub started: String,
+    // The streaming decoder lives in `canvas_codec`, which the
+    // Windows build (outside tests) does not carry; there the watch
+    // page keeps showing the thumbnail.
+    #[cfg(not(windows))]
     session: Option<super::canvas_codec::FrameSession>,
+    #[cfg(windows)]
+    session: Option<()>,
     tex: Option<ImageId>,
     shown_ms: u64,
 }
@@ -180,24 +186,34 @@ impl WatchVideo {
                 ui.ctx.remove_image(id);
             }
             self.id = page.id.clone();
-            self.session = super::canvas_codec::FrameSession::open(page.mp4.clone());
+            #[cfg(not(windows))]
+            {
+                self.session = super::canvas_codec::FrameSession::open(page.mp4.clone());
+            }
             self.shown_ms = u64::MAX;
         }
-        let due = self.tex.is_none() || position_ms.abs_diff(self.shown_ms) >= 34;
-        if due {
-            let frame = self
-                .session
-                .as_mut()
-                .and_then(|s| s.frame_at(position_ms as f64 / 1000., 480, 270));
-            if let Some(frame) = frame {
-                self.tex = ui.ctx.upload_nv12(self.tex, 480, 270, frame);
-                self.shown_ms = position_ms;
+        #[cfg(not(windows))]
+        {
+            let due = self.tex.is_none() || position_ms.abs_diff(self.shown_ms) >= 34;
+            if due {
+                let frame = self
+                    .session
+                    .as_mut()
+                    .and_then(|s| s.frame_at(position_ms as f64 / 1000., 480, 270));
+                if let Some(frame) = frame {
+                    self.tex = ui.ctx.upload_nv12(self.tex, 480, 270, frame);
+                    self.shown_ms = position_ms;
+                }
             }
+            let Some(id) = self.tex else { return };
+            let mut p = ui.painter();
+            let mask = p.add_mask(a, 12., false, Default::default());
+            p.with_mask(mask, |p| p.video_nv12(a, id, 480, 270));
         }
-        let Some(id) = self.tex else { return };
-        let mut p = ui.painter();
-        let mask = p.add_mask(a, 12., false, Default::default());
-        p.with_mask(mask, |p| p.video_nv12(a, id, 480, 270));
+        #[cfg(windows)]
+        {
+            let _ = (ui, a, page, position_ms);
+        }
     }
 }
 
