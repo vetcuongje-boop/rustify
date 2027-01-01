@@ -16,6 +16,7 @@ pub enum Route {
     Profile,
     Lyrics(String),
     User(String),
+    Video(String),
 }
 impl Route {
     pub fn home() -> Self {
@@ -91,6 +92,33 @@ impl Route {
     }
 }
 
+/// One YouTube video in search results and on the watch page.
+#[derive(Clone, Debug)]
+pub struct YtVideo {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub length: String,
+    pub views: String,
+    pub thumb: ImageSet,
+}
+/// A loaded watch page: metadata, the downloaded MP4, related videos.
+#[derive(Clone)]
+pub struct VideoPage {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub views: String,
+    pub duration_ms: u64,
+    pub thumb: ImageSet,
+    pub related: Vec<YtVideo>,
+    pub mp4: Arc<Vec<u8>>,
+    /// Local-files URI sounding the downloaded MP4, empty when the
+    /// copy could not be saved (the picture still plays).
+    pub local_uri: String,
+    pub error: String,
+}
+
 #[derive(Clone)]
 pub enum Page {
     Home(HomeData),
@@ -108,6 +136,7 @@ pub enum Page {
     Profile(actions::UserProfile),
     Lyrics(lyrics::Lyrics),
     User(UserProfileView),
+    Video(VideoPage),
 }
 impl Page {
     pub fn playback(&self) -> Option<(&str, &str, &[Track])> {
@@ -870,6 +899,13 @@ pub struct View {
     pub connect_active: Option<connect::DeviceView>,
     pub connect_prev_active: Option<connect::DeviceView>,
     pub connect_switch_at: f64,
+    /// The YouTube half of the combined search, keyed by the query
+    /// it belongs to.
+    pub yt_query: String,
+    pub yt_results: Vec<YtVideo>,
+    pub yt_loading: bool,
+    pub yt_liked: HashSet<String>,
+    pub yt_seek: Option<f32>,
 }
 /// An endless list on the search page.
 #[derive(Clone, Copy, Debug, PartialEq)]

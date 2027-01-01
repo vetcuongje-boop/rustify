@@ -455,3 +455,107 @@ mod tests {
         assert!(decode(&short, 288, 512, 20.).is_none());
     }
 }
+
+
+/// A streaming decode session over one MP4: frames decode in order
+/// as the watch position advances, and the decoder restarts when the
+/// watcher seeks back. Frames are NV12 at the requested size, like
+/// `decode` produces for Canvas clips.
+pub(crate) struct FrameSession {
+    data: Arc<Vec<u8>>,
+    track: VideoTrack,
+    sps: Vec<Vec<u8>>,
+    pps: Vec<Vec<u8>>,
+    length_size: usize,
+    decoder: OrderedDecoder<i64>,
+    start: i64,
+    sample: usize,
+    current: Option<(i64, Arc<Vec<u8>>)>,
+    pending: Option<(i64, Arc<Vec<u8>>)>,
+    done: bool,
+}
+
+impl FrameSession {
+    pub fn open(data: Arc<Vec<u8>>) -> Option<Self> {
+        let track = video_track(&data)?;
+        let config = parse_avcc_config(&track.avcc).ok()?;
+        let mut s = Self {
+            start: track.samples.first().map_or(0, |s| s.pts),
+            data,
+            track,
+            sps: config.sps_nals,
+            pps: config.pps_nals,
+            length_size: config.length_size,
+            decoder: OrderedDecoder::new(),
+            sample: 0,
+            current: None,
+            pending: None,
+            done: false,
+        };
+        s.restart();
+        Some(s)
+    }
+
+    fn restart(&mut self) {
+        self.decoder = OrderedDecoder::new();
+        self.sample = 0;
+        self.current = None;
+        self.pending = None;
+        self.done = false;
+        for nal in self.sps.iter().chain(self.pps.iter()) {
+            let _ = self.decoder.decode_nal_with_meta(nal, 0);
+        }
+    }
+
+    fn next_frame(&mut self, vw: usize, vh: usize) -> Option<(i64, Arc<Vec<u8>>)> {
+        while self.sample < self.track.samples.len() {
+            let (off, size, pts) = {
+                let s = &self.track.samples[self.sample];
+                (s.offset, s.size, s.pts)
+            };
+            self.sample += 1;
+            let bytes = self.data.get(off..off + size)?;
+            for nal in parse_avcc(bytes, self.length_size) {
+                if let Ok(frames) = self.decoder.decode_nal_with_meta(&nal, pts) {
+                    for (frame, fpts) in frames {
+                        if let Some(nv12) = scale(&frame, vw, vh) {
+                            return Some((fpts, Arc::new(nv12)));
+                        }
+                    }
+                }
+            }
+        }
+        if !self.done {
+            self.done = true;
+            for (frame, fpts) in self.decoder.flush_with_meta() {
+                if let Some(nv12) = scale(&frame, vw, vh) {
+                    return Some((fpts, Arc::new(nv12)));
+                }
+            }
+        }
+        None
+    }
+
+    /// The NV12 frame showing at `secs` into the clip.
+    pub fn frame_at(&mut self, secs: f64, vw: usize, vh: usize) -> Option<Arc<Vec<u8>>> {
+        let target = self.start + (secs * self.track.timescale as f64) as i64;
+        let back = self.current.as_ref().is_some_and(|(p, _)| target < *p);
+        if back {
+            self.restart();
+        }
+        loop {
+            if let Some((pts, _)) = &self.pending {
+                if *pts > target {
+                    break;
+                }
+                self.current = self.pending.take();
+                continue;
+            }
+            match self.next_frame(vw, vh) {
+                Some(f) => self.pending = Some(f),
+                None => break,
+            }
+        }
+        self.current.as_ref().map(|(_, f)| f.clone())
+    }
+}

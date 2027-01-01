@@ -186,7 +186,7 @@ fn playing_now(items: &[RecentItem], song: &str, list: &str) -> Option<usize> {
 
 impl Desk {
     pub fn page(&mut self, ui: &mut Ui, route: &Route, p: Option<&Page>) {
-        let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_))));
+        let covers = matches!((route, p), (Route::Home(_), _) | (_, Some(Page::Library(_) | Page::Search(..) | Page::Recent(_) | Page::Browse(_) | Page::User(_) | Page::Video(_))));
         let draw = |ui: &mut Ui| match (route, p) {
             (Route::Settings, _) => self.settings(ui),
             (Route::Home(id), _) => self.home(ui, route, id, p),
@@ -200,6 +200,7 @@ impl Desk {
                 Page::Episode(e) => self.episode(ui, e),
                 Page::User(u) => self.user(ui, route, u),
                 Page::Files(ts) => self.files(ui, ts),
+                Page::Video(v) => self.video_page(ui, v),
                 _ => (),
             },
         };
@@ -1074,6 +1075,14 @@ impl Desk {
         ui.spacing = 0.;
         let filter = self.v.search_filter.min(SEARCH_FILTERS.len() - 1);
         let route = self.route.clone();
+        if let Route::Search(q) = &route {
+            if !q.is_empty() && self.v.yt_query != *q {
+                self.v.yt_query = q.clone();
+                self.v.yt_results.clear();
+                self.v.yt_loading = true;
+                self.jobs.yt_search(q.clone());
+            }
+        }
         match filter {
             0 => {
                 let kinds: Vec<(&'static str, &Vec<Card>)> = [
@@ -1118,6 +1127,7 @@ impl Desk {
                     );
                     self.search_more(ui, &route, s, SearchGroup::Tracks);
                 }
+                self.yt_section(ui);
             }
             1 => {
                 if s.tracks.is_empty() {

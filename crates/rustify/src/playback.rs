@@ -161,6 +161,46 @@ impl Movie {
         }
     }
 }
+/// The picture of the watch page: the video's MP4 decoded in step
+/// with the sound position into one reused NV12 texture.
+#[derive(Default)]
+pub struct WatchVideo {
+    id: String,
+    /// The video whose sound was started, so it starts only once.
+    pub started: String,
+    session: Option<super::canvas_codec::FrameSession>,
+    tex: Option<ImageId>,
+    shown_ms: u64,
+}
+impl WatchVideo {
+    /// Draws the frame showing at `position_ms` inside `a`.
+    pub fn draw(&mut self, ui: &mut Ui, a: Rect, page: &VideoPage, position_ms: u64) {
+        if self.id != page.id {
+            if let Some(id) = self.tex.take() {
+                ui.ctx.remove_image(id);
+            }
+            self.id = page.id.clone();
+            self.session = super::canvas_codec::FrameSession::open(page.mp4.clone());
+            self.shown_ms = u64::MAX;
+        }
+        let due = self.tex.is_none() || position_ms.abs_diff(self.shown_ms) >= 34;
+        if due {
+            let frame = self
+                .session
+                .as_mut()
+                .and_then(|s| s.frame_at(position_ms as f64 / 1000., 480, 270));
+            if let Some(frame) = frame {
+                self.tex = ui.ctx.upload_nv12(self.tex, 480, 270, frame);
+                self.shown_ms = position_ms;
+            }
+        }
+        let Some(id) = self.tex else { return };
+        let mut p = ui.painter();
+        let mask = p.add_mask(a, 12., false, Default::default());
+        p.with_mask(mask, |p| p.video_nv12(a, id, 480, 270));
+    }
+}
+
 fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> f32 {
     if let Some(seek) = seek {
         return seek.clamp(0., 1.);

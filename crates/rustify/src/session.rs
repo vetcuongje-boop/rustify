@@ -321,6 +321,7 @@ impl Desk {
             pending: None,
             art: Art::default(),
             movie: Default::default(),
+            watch: Default::default(),
             mixer: Default::default(),
             updater: Default::default(),
             // That window needs a wide screen, and a phone gets its versions elsewhere.
@@ -1866,6 +1867,12 @@ impl Desk {
                         } else {
                             self.movie.video_loaded(ctx.time, frames);
                         }
+                    }
+                }
+                Event::YtSearch(q, results) => {
+                    if self.v.yt_query == q {
+                        self.v.yt_results = results;
+                        self.v.yt_loading = false;
                     }
                 }
                 Event::History(searches) => {

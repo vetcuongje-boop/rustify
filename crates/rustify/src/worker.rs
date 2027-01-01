@@ -19,6 +19,7 @@ pub enum Event {
     /// when the bytes came from a local/disk cache and should show without a fade.
     Art(String, Result<(u32, u32, Vec<u8>, u32, Vec<u8>), bool>, bool),
     SearchMore(Route, SearchGroup, u64, Result<SearchData, &'static str>),
+    YtSearch(String, Vec<YtVideo>),
     Canvas(String, u64, Result<Option<canvas::CanvasInfo>, ()>),
     Movie(String, u64, Vec<Arc<Vec<u8>>>),
     History(Option<Vec<RecentItem>>),
@@ -93,6 +94,17 @@ impl Jobs {
             .map_err(|_| tr("Request timed out. Try again."))
             .and_then(|x| x.map_err(|e| friendly(&e.to_string())));
             j.send(Event::SearchMore(r, group, offset, data));
+        });
+    }
+    pub fn yt_search(&self, q: String) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let found = tokio::time::timeout(std::time::Duration::from_secs(25), yt::search(&q))
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .unwrap_or_default();
+            j.send(Event::YtSearch(q, found));
         });
     }
     pub(crate) async fn fetch(&self, r: &Route) -> Result<Page, SpotifyError> {
@@ -170,6 +182,7 @@ impl Jobs {
                     .unwrap_or_default(),
             ),
             Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Video(id) => Page::Video(yt::watch(id).await),
         })
     }
     /// The file of a cover, whether it is missing for good, and whether it was at hand.

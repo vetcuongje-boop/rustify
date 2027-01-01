@@ -44,7 +44,9 @@ mod spotify;
 mod tray;
 mod ui_kit;
 mod updater;
+mod watch;
 mod worker;
+mod yt;
 
 use i18n::{format_count, format_duration_long, label, subtitle, tf, tr};
 use model::*;
@@ -856,6 +858,7 @@ struct Desk {
     pending: Option<changes::Undo>,
     art: Art,
     movie: playback::Movie,
+    watch: playback::WatchVideo,
     mixer: mixer::Mixer,
     updater: updater::Updater,
     news: Option<updater::News>,
