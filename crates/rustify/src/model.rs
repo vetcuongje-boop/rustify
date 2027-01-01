@@ -428,7 +428,7 @@ pub fn zoom(steps: i8) -> f32 {
 /// Maps a step of the old 70%..130% scale to the new 50%..90% one by
 /// its size (the old usual 100% lands on the new default 90%).
 pub fn zoom_migrate(old: i8) -> i8 {
-    let scale = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3][(old.clamp(-3, 3) + 3) as usize];
+    let scale: f32 = [0.7, 0.8, 0.9, 1., 1.1, 1.2, 1.3][(old.clamp(-3, 3) + 3) as usize];
     (((scale - 0.5) / 0.1).round() as i8).clamp(0, 4) - ZOOM_STEPS
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
