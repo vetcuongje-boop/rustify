@@ -522,6 +522,7 @@ impl Desk {
             self.v.library_pull = now
         } else if r.held && r.delta.x != 0. {
             self.v.library_pull += r.delta.x;
+            ctx.request_full_redraw();
             to = Some(self.v.library_pull)
         } else if r.released && folded {
             unfold = (self.v.library_pull - RAIL).abs() < 4.
@@ -562,7 +563,13 @@ impl Desk {
         let mut ui = Ui::new(ctx, layer, r.id, a);
         let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
         let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., a.height() - 2. * self.look.radius));
-        ui.painter().fill(line, Corner::Capsule, Color::white(0.32 * t));
+        ui.painter().fill(line, Corner::Capsule, Color::white(0.10 + 0.22 * t));
+        // A grip with three dots, so the edge reads as draggable at a glance.
+        let grip = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(9., 46.));
+        ui.painter().fill(grip, Corner::Capsule, Color::white(0.14 + 0.30 * t));
+        for dy in [-10., 0., 10.] {
+            ui.painter().fill(Rect::from_center_size(grip.center() + vec2(0., dy), vec2(4., 4.)), Corner::Radius(2.), Color::black(0.4));
+        }
         ui.focus_ring(r.id, line, 5.);
         if let Some(p) = r.pointer.filter(|_| r.hovered && self.v.rail) {
             beside(&mut ui, r.id, Rect::from_center_size(vec2(line.right(), p.y), Vec2::ZERO), tr("Open library"))

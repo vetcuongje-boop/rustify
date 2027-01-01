@@ -770,5 +770,9 @@
   "Red": "Đỏ",
   "Pink": "Hồng",
   "OLED": "OLED",
-  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + và Ctrl − đổi ở mọi nơi, Ctrl 0 về mức mặc định."
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + và Ctrl − đổi ở mọi nơi, Ctrl 0 về mức mặc định.",
+  "Reload interface": "Nạp lại giao diện",
+  "Interface reloaded": "Đã nạp lại giao diện",
+  "Ready in {time}": "Sẵn sàng trong {time}",
+  "opened in {time}": "mở trong {time}"
 }

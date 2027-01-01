@@ -352,6 +352,7 @@ impl Desk {
         self.v.tab_lens_x += (target - self.v.tab_lens_x) * (1. - (-dt * rate).exp());
         if dragging {
             ui.ctx.request_repaint();
+            ui.ctx.request_full_redraw();
         }
         let lens_i = (((self.v.tab_lens_x - rect.left()) / tw).floor() as usize).min(2);
         if css::spotify() {
@@ -363,6 +364,7 @@ impl Desk {
             let mut g = Glass::new(rect, Corner::Capsule, m);
             if dragging {
                 if let Some(p) = r.pointer {
+                    let p = vec2(p.x.clamp(rect.left(), rect.right()), p.y.clamp(rect.top(), rect.bottom()));
                     g = g.glow(p, 0.85);
                 }
             }

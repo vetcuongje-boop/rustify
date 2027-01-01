@@ -256,7 +256,7 @@ impl Jobs {
                 // the small image. Both are blurred or one pixel anyway, so
                 // this reads the same and skips two passes over the source.
                 // The big player at a scale of 2. Larger originals only cost memory.
-                let most = if full { 1280 } else { COVER_PX };
+                let most = if full { 960 } else { COVER_PX };
                 let img = if img.width().max(img.height()) > most {
                     img.thumbnail(most, most)
                 } else {

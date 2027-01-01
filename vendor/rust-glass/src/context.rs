@@ -325,6 +325,7 @@ pub struct Context {
     pub cursor: Cursor,
     /// Requests to the window host, handled after the frame.
     pub host_commands: Vec<HostCommand>,
+    pub(crate) force_full: bool,
     pub(crate) uploads: Vec<ImageUpload>,
     pub(crate) removed_images: Vec<ImageId>,
     /// Caret of the focused text field, where an input method shows its
@@ -427,6 +428,7 @@ impl Context {
             states: HashMap::new(),
             retention: 300.0,
             hidden: 0,
+            force_full: false,
             repaint_at: None,
             waker: None,
             layers: Vec::new(),
@@ -614,6 +616,12 @@ impl Context {
         }
     }
 
+    /// Asks the renderer to redraw the whole window next frame
+    /// instead of only what changed (after a drag reshapes layout).
+    pub fn request_full_redraw(&mut self) {
+        self.force_full = true;
+        self.request_repaint();
+    }
     /// Asks for another frame as soon as possible. Call it every frame while
     /// something animates. An idle window draws nothing.
     pub fn request_repaint(&mut self) {

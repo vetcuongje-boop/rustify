@@ -770,5 +770,9 @@
   "Red": "Красный",
   "Pink": "Розовый",
   "OLED": "OLED",
-  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + и Ctrl − меняют везде, Ctrl 0 возвращает стандарт."
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + и Ctrl − меняют везде, Ctrl 0 возвращает стандарт.",
+  "Reload interface": "Перезагрузить интерфейс",
+  "Interface reloaded": "Интерфейс перезагружен",
+  "Ready in {time}": "Готово за {time}",
+  "opened in {time}": "открыто за {time}"
 }

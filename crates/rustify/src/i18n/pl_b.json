@@ -770,5 +770,9 @@
   "Red": "Czerwony",
   "Pink": "Różowy",
   "OLED": "OLED",
-  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + i Ctrl − zmienia wszędzie, Ctrl 0 wraca do domyślnego."
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Ctrl + i Ctrl − zmienia wszędzie, Ctrl 0 wraca do domyślnego.",
+  "Reload interface": "Odśwież interfejs",
+  "Interface reloaded": "Interfejs odświeżony",
+  "Ready in {time}": "Gotowe w {time}",
+  "opened in {time}": "otwarto w {time}"
 }

@@ -620,7 +620,23 @@ impl Desk {
         if self.dj_access == Some(true) {
             y += 40.
         }
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8.), max: a.max }, true)
+        let list = Rect {
+            min: vec2(a.left(), a.top() + y + 8.),
+            max: vec2(a.max.x, (a.max.y - 48.).max(a.top() + y + 38.)),
+        };
+        self.items(ui, list, true);
+        let b = Rect::from_center_size(vec2(a.center().x, a.max.y - 24.), vec2(38., 38.));
+        let (r, h) = hit(ui, "reload-ui", b, tr("Reload interface"));
+        ui.painter().fill(b, Corner::Capsule, Color::white(0.06 + 0.08 * h));
+        ui.painter().icon(b.center(), 19., Icon::Refresh, muted_color().lerp(WHITE, h));
+        if r.hovered {
+            beside(ui, r.id, b, tr("Reload interface"))
+        }
+        if r.clicked() {
+            ui.ctx.request_full_redraw();
+            self.art.clear(ui.ctx);
+            ui.ctx.toast(Some(Icon::Refresh), tr("Interface reloaded"));
+        }
     }
     /// The library as covers, for people who search by eye. It follows the filters of the column.
     pub fn library_page(&mut self, ui: &mut Ui, route: &Route) {
@@ -1555,7 +1571,13 @@ impl Desk {
             &tf("Made by {author}.", &[("author", "vetcuongje-boop")]),
         );
         let u = row(ui, 42.);
-        text(ui, sub(u, 0., 0., u.width() - 200., 42.), &debug_info::build(), 14., Weight::Medium, MUTED);
+        let started = crate::ui_kit::startup_secs();
+        let build = if started > 0. {
+            format!("{} · {}", debug_info::build(), tf("opened in {time}", &[("time", &format!("{started:.2} s"))]))
+        } else {
+            debug_info::build()
+        };
+        text(ui, sub(u, 0., 0., u.width() - 200., 42.), &build, 14., Weight::Medium, MUTED);
         if pill(ui, "copy-debug-info", sub(u, u.width() - 176., 2., 176., 38.), tr("Copy debug info"), Some(Icon::Copy), false) {
             self.v.copy_debug_info = true
         }

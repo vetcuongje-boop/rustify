@@ -818,7 +818,13 @@ impl<A: App> Host<A> {
                 renderer.remove_image(id);
             }
             renderer.upload_atlas(&mut self.ctx.text);
-        } else if let Some(raster)=&mut live.raster {raster.upload(&mut self.ctx); }
+        } else if let Some(raster)=&mut live.raster { raster.upload(&mut self.ctx); }
+        if self.ctx.force_full {
+            self.ctx.force_full = false;
+            if let Some(renderer) = &mut live.renderer {
+                renderer.invalidate();
+            }
+        }
 
         let upload_ms = up.elapsed().as_secs_f32() * 1000.0;
         self.info.upload_ms = smooth(self.info.upload_ms, upload_ms);
@@ -832,10 +838,13 @@ impl<A: App> Host<A> {
                 C::Suboptimal(t) => {
                     // Use it now, reconfigure on the next frame.
                     live.config.width = 0;
+                    renderer.invalidate();
                     t
                 }
                 C::Outdated | C::Lost => {
                     live.surface.configure(&live.gpu.device, &live.config);
+                    // The new surface holds nothing of the last frame.
+                    renderer.invalidate();
                     self.redraw = true;
                     return;
                 }

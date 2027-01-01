@@ -770,5 +770,9 @@
   "Red": "Rot",
   "Pink": "Rosa",
   "OLED": "OLED",
-  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Strg + und Strg − ändern überall, Strg 0 stellt den Standard wieder her."
+  "Ctrl + and Ctrl − change it anywhere, Ctrl 0 goes back to the default.": "Strg + und Strg − ändern überall, Strg 0 stellt den Standard wieder her.",
+  "Reload interface": "Oberfläche neu laden",
+  "Interface reloaded": "Oberfläche neu geladen",
+  "Ready in {time}": "Bereit in {time}",
+  "opened in {time}": "gestartet in {time}"
 }

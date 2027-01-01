@@ -1145,7 +1145,7 @@ impl Renderer {
             frame_stats: FrameStats::default(),
             last_pixels: 0,
         };
-        r.add_image(1, 1, &[255; 4]);
+        r.add_image(1, 1, &[0, 0, 0, 0]);
         r
     }
 
@@ -1669,6 +1669,12 @@ impl Renderer {
     /// does, so frame timings measure the whole window.
     pub fn set_full_redraw(&mut self, on: bool) {
         self.full_redraw = on;
+    }
+
+    /// Forgets the rendered scene; the next frame is drawn in full.
+    /// Needed when the surface itself was recreated underneath.
+    pub fn invalidate(&mut self) {
+        self.damage.valid = false;
     }
 
     /// Measurements are still in flight.

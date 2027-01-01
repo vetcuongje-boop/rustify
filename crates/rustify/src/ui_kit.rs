@@ -1241,7 +1241,54 @@ const MAX_ART_IMAGES: usize = 96;
 const MAX_PENDING_ART: usize = 16;
 /// Covers are kept no larger than this until one is shown larger. A power of two, because older
 /// GPUs round textures with mipmaps up to one: 640 pixels take as much memory as 1024.
-pub const COVER_PX: u32 = 512;
+pub const COVER_PX: u32 = 384;
+static LAUNCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+static STARTUP_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static FIRST_FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Marks process start; called first in `main`.
+pub fn note_launch() {
+    let _ = LAUNCH.set(std::time::Instant::now());
+}
+/// Seconds from process start to the first drawn frame (0 until known).
+pub fn startup_secs() -> f32 {
+    STARTUP_MS.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.
+}
+fn launch_secs() -> f32 {
+    LAUNCH.get().map_or(0., |t| t.elapsed().as_secs_f32())
+}
+/// A brief branded splash on the first frames: the icon bars, the name
+/// and how long getting here took. Fades away by itself.
+pub fn splash(ctx: &mut Context) {
+    let first = FIRST_FRAME.load(std::sync::atomic::Ordering::Relaxed);
+    let first = if first == 0 {
+        let t = ctx.time as f32;
+        FIRST_FRAME.store(t.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        STARTUP_MS.store((launch_secs() * 1000.) as u32, std::sync::atomic::Ordering::Relaxed);
+        t
+    } else {
+        f32::from_bits(first)
+    };
+    let p = ((ctx.time as f32 - first) / 1.15).clamp(0., 1.);
+    if p >= 1. {
+        return;
+    }
+    ctx.request_repaint();
+    let fade = if p < 0.55 { 1. } else { 1. - (p - 0.55) / 0.45 };
+    let id = Id::new("splash");
+    let layer = ctx.layer(id, Order::Modal);
+    let mut ui = Ui::new(ctx, layer, id, ctx.screen);
+    let s = ctx.screen;
+    ui.painter().fill(s, 0., Color::hex(0x0a0a0a).alpha(0.94 * fade));
+    let c = s.center();
+    let acc = accent_color();
+    for (i, f) in [0.45f32, 0.75, 1.0, 0.75, 0.45].iter().enumerate() {
+        let bx = c.x + (i as f32 - 2.) * 17.;
+        ui.painter().fill(Rect::from_center_size(vec2(bx, c.y), vec2(9., 44. * f)), Corner::Capsule, acc.alpha(fade));
+    }
+    center(&mut ui, Rect::from_center_size(vec2(c.x, c.y + 52.), vec2(320., 30.)), "Rustify", 26., Weight::Semibold, Color::WHITE.alpha(fade));
+    let ready = tf("Ready in {time}", &[("time", &format!("{:.2} s", startup_secs()))]);
+    center(&mut ui, Rect::from_center_size(vec2(c.x, c.y + 86.), vec2(320., 22.)), &ready, 14., Weight::Regular, muted_color().alpha(fade));
+}
 
 #[derive(Default)]
 pub struct Art {

@@ -631,6 +631,7 @@ impl App for Rustify {
                 }
             } else {
                 d.shell(ctx, self.glow.unwrap());
+                crate::ui_kit::splash(ctx);
                 if std::mem::take(&mut d.v.mini_requested) && d.can_mini_player() {
                     if let Some(w) = self.window.as_deref() {
                         if self.mini.enter(w) {
@@ -819,6 +820,7 @@ fn larger_monitors_get_a_larger_interface() {
 }
 
 fn main() {
+    crate::ui_kit::note_launch();
     native::tune_allocator();
     #[cfg(target_os = "ios")]
     native::note_crashes();
