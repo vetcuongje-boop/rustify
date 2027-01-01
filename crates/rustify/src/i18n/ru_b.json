@@ -774,5 +774,6 @@
   "Reload interface": "Перезагрузить интерфейс",
   "Interface reloaded": "Интерфейс перезагружен",
   "Ready in {time}": "Готово за {time}",
-  "opened in {time}": "открыто за {time}"
+  "opened in {time}": "открыто за {time}",
+  "App icon changed": "Значок приложения изменён"
 }

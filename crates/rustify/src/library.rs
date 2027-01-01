@@ -1668,6 +1668,7 @@ impl Desk {
                 self.save();
                 let alt = ICON_THEMES[n].2.map(|s| s.to_string());
                 ui.ctx.host_commands.push(rust_glass::context::HostCommand::SetAppIcon(alt));
+                ui.ctx.toast(Some(Icon::Info), tr("App icon changed"));
             }
         }
     }

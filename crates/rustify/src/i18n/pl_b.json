@@ -774,5 +774,6 @@
   "Reload interface": "Odśwież interfejs",
   "Interface reloaded": "Interfejs odświeżony",
   "Ready in {time}": "Gotowe w {time}",
-  "opened in {time}": "otwarto w {time}"
+  "opened in {time}": "otwarto w {time}",
+  "App icon changed": "Zmieniono ikonę aplikacji"
 }

@@ -456,7 +456,9 @@ impl Desk {
         let bar_w = page.width().min(PLAYER);
         let bar = rect(page.center().x - bar_w * 0.5, s.bottom() - gap - bar_h, bar_w, bar_h);
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if finder { field } else { Rect::default() }];
-        self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
+        let pill_want = MOBILE && !self.v.expanded && ctx.screen.bottom() - s.bottom() <= 120.;
+        let under_bar = bar_h + gap + 20. + if pill_want { 58. + 12. } else { 0. };
+        self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, under_bar), (28., 72.), lang_alpha, lang_slide);
         self.v.page_targets = self.v.right_targets.len();
         if expand < 0.999 {
             // Denser than other glass: bright covers scroll right below the times.

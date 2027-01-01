@@ -910,6 +910,11 @@ pub struct View {
     /// Liquid pill tab-bar lens centre (absolute x) and its clock.
     pub tab_lens_x: f32,
     pub tab_lens_at: f64,
+    /// Lens spring velocity, last pill touch, and how far the pill
+    /// has melted into its idle disc (0 pill .. 1 disc).
+    pub tab_lens_v: f32,
+    pub tab_touch_at: f64,
+    pub tab_shrink: f32,
     /// Music drop-folder watch: last check, last signature, and
     /// whether the running scan stays quiet (no toast).
     pub music_at: f64,

@@ -290,8 +290,11 @@ impl Desk {
 impl Desk {
     /// The floating three-tab pill of the wide layout on a phone,
     /// drawn like a liquid-glass tab bar: press it and slide across
-    /// the tabs — the glass lens follows the finger, and letting go
-    /// lands on the tab under it. A plain tap works too.
+    /// the tabs — the glass lens follows the finger on a spring, so
+    /// it stretches with speed, rubber-bands at the ends and bounces
+    /// into place when let go. Docked at the right edge, it shrinks
+    /// after ten idle seconds into a slowly spinning disc. A plain
+    /// tap works too.
     pub fn mobile_tabs(&mut self, ctx: &mut Context) {
         if !MOBILE || self.v.phone {
             return;
@@ -301,23 +304,44 @@ impl Desk {
         // of vanishing in one frame.
         let id = Id::new("tab-pill");
         let want = ctx.screen.bottom() - s.bottom() <= 120. && !self.v.expanded;
-        let p = ctx.animate_bool(id.with("show"), want, Tuning::SMOOTH);
-        if p < 0.01 && !want {
+        let vis = ctx.animate_bool(id.with("show"), want, Tuning::SMOOTH);
+        if vis < 0.01 && !want {
             return;
         }
         let under = mobile_under(s.width(), self.look.gap);
         let w = (s.width() - 32.).clamp(240., 340.).min((s.width() - 16.).max(120.));
         let h = 58.;
         let bottom = s.bottom() - under - 12.;
-        let drop = (1. - p) * 72.;
-        let rect = Rect {
-            min: vec2(s.center().x - w * 0.5, bottom - h + drop),
-            max: vec2(s.center().x + w * 0.5, bottom + drop),
+        let drop = (1. - vis) * 72.;
+        let right = s.right() - 16.;
+        let pill = Rect {
+            min: vec2(right - w, bottom - h + drop),
+            max: vec2(right, bottom + drop),
         };
         let layer = ctx.layer(id, rust_glass::context::Order::Bar);
-        let mut ui = Ui::new(ctx, layer, id, rect);
-        ui.opacity = p;
-        let r = ui.interact(id.with("hit"), rect, Sense::Drag);
+        let mut ui = Ui::new(ctx, layer, id, pill);
+        ui.opacity = vis;
+        let now = ui.ctx.time;
+        let dt = (now - self.v.tab_lens_at).clamp(0., 0.1) as f32;
+        self.v.tab_lens_at = now;
+        let r = ui.interact(id.with("hit"), pill, Sense::Drag);
+        if r.pressed || r.held {
+            self.v.tab_touch_at = now;
+        }
+        // After ten untouched seconds the pill melts into a disc in
+        // the same corner; any touch grows it back.
+        let idle = want && !r.held && now - self.v.tab_touch_at > 10.;
+        let shrink_to = if idle { 1. } else { 0. };
+        self.v.tab_shrink += (shrink_to - self.v.tab_shrink) * (1. - (-dt * 7.).exp());
+        let e = self.v.tab_shrink;
+        if (shrink_to - e).abs() > 0.002 || e > 0.98 {
+            ui.ctx.request_repaint();
+        }
+        let es = e * e * (3. - 2. * e);
+        let rect = Rect {
+            min: vec2(pill.min.x + (pill.max.x - h - pill.min.x) * es, pill.min.y),
+            max: pill.max,
+        };
         let tabs: [(Icon, &str, Route); 3] = [
             (Icon::Home, "Home", Route::home()),
             (Icon::Search, "Search", Route::Search(String::new())),
@@ -332,29 +356,43 @@ impl Desk {
                 _ => false,
             })
             .unwrap_or(0);
-        let tw = rect.width() / 3.;
-        let dragging = want && r.held && r.pointer.is_some();
-        let target = if dragging {
-            r.pointer
-                .unwrap()
-                .x
-                .clamp(rect.left() + tw * 0.5, rect.right() - tw * 0.5)
+        let tw = pill.width() / 3.;
+        let dragging = want && r.held && r.pointer.is_some() && e < 0.6;
+        let (lo, hi) = (pill.left() + tw * 0.5, pill.right() - tw * 0.5);
+        let (target, edge_over) = if dragging {
+            let x = r.pointer.unwrap().x;
+            let over = (lo - x).max(0.) + (x - hi).max(0.);
+            let t = if x < lo {
+                lo - (lo - x) * 0.35
+            } else if x > hi {
+                hi + (x - hi) * 0.35
+            } else {
+                x
+            };
+            (t, over)
         } else {
-            rect.left() + (active as f32 + 0.5) * tw
+            (pill.left() + (active as f32 + 0.5) * tw, 0.)
         };
-        let now = ui.ctx.time;
-        let dt = (now - self.v.tab_lens_at).clamp(0., 0.1) as f32;
-        self.v.tab_lens_at = now;
         if self.v.tab_lens_x == 0. {
             self.v.tab_lens_x = target;
         }
-        let rate = if dragging { 30. } else { 14. };
-        self.v.tab_lens_x += (target - self.v.tab_lens_x) * (1. - (-dt * rate).exp());
+        // Spring: stiff under the finger, loose and underdamped when
+        // free, so the lens bounces into its tab when let go.
+        let (k, c) = if dragging { (230., 24.) } else { (110., 8.5) };
+        let sdt = (dt * 0.5).min(0.03);
+        for _ in 0..2 {
+            let a = k * (target - self.v.tab_lens_x) - c * self.v.tab_lens_v;
+            self.v.tab_lens_v += a * sdt;
+            self.v.tab_lens_x += self.v.tab_lens_v * sdt;
+        }
         if dragging {
             ui.ctx.request_repaint();
             ui.ctx.request_full_redraw();
+        } else if self.v.tab_lens_v.abs() > 0.5 || (target - self.v.tab_lens_x).abs() > 0.05 {
+            ui.ctx.request_repaint();
         }
-        let lens_i = (((self.v.tab_lens_x - rect.left()) / tw).floor() as usize).min(2);
+        let lens_i = (((self.v.tab_lens_x - pill.left()) / tw).floor() as usize).min(2);
+        let lens_a = (1. - e * 1.6).clamp(0., 1.);
         if css::spotify() {
             let mut p = ui.painter();
             p.fill(rect, Corner::Capsule, Color::hex(0x1b1b1b).alpha(0.96));
@@ -363,53 +401,77 @@ impl Desk {
             let m = ui.ctx.theme.thick;
             let mut g = Glass::new(rect, Corner::Capsule, m);
             if dragging {
-                if let Some(p) = r.pointer {
-                    let p = vec2(p.x.clamp(rect.left(), rect.right()), p.y.clamp(rect.top(), rect.bottom()));
-                    g = g.glow(p, 0.85);
+                if let Some(pt) = r.pointer {
+                    let pt = vec2(pt.x.clamp(rect.left(), rect.right()), pt.y.clamp(rect.top(), rect.bottom()));
+                    g = g.glow(pt, 0.85);
                 }
             }
             let _ = ui.ctx.prepare_glass(id, &mut g, true);
             ui.painter().glass(&g);
         }
-        {
-            let stretch = if dragging { (target - self.v.tab_lens_x).abs().min(tw * 0.5) } else { 0. };
-            let lw = tw * if dragging { 1.22 } else { 1.02 } + stretch * 0.55;
+        if lens_a > 0.01 {
+            let mut lw = tw * 1.02 + (self.v.tab_lens_v.abs() * 0.045).min(tw * 0.3);
+            if dragging {
+                lw *= 1.22;
+            }
+            if edge_over > 0. {
+                lw *= 1. - (edge_over / tw).min(1.) * 0.25;
+            }
             let lens = Rect::from_center_size(
-                vec2(self.v.tab_lens_x, rect.center().y),
-                vec2(lw, rect.height() - 12.),
+                vec2(self.v.tab_lens_x, pill.center().y),
+                vec2(lw, pill.height() - 12.),
             );
-            let (hi, lo) = if css::spotify() { (0.27, 0.15) } else { (0.34, 0.18) };
-            ui.painter().shadow(lens, Corner::Capsule, 10., Color::black(0.28));
-            ui.painter().gradient(lens, Corner::Capsule, Color::white(hi), Color::white(lo), vec2(0., 1.));
-            ui.painter().stroke(lens, Corner::Capsule, 1., Color::white(0.30));
+            let (hi_c, lo_c) = if css::spotify() { (0.27, 0.15) } else { (0.34, 0.18) };
+            ui.painter().shadow(lens, Corner::Capsule, 10., Color::black(0.28 * lens_a));
+            ui.painter().gradient(lens, Corner::Capsule, Color::white(hi_c * lens_a), Color::white(lo_c * lens_a), vec2(0., 1.));
+            ui.painter().stroke(lens, Corner::Capsule, 1., Color::white(0.30 * lens_a));
             ui.painter().gradient(
                 sub(lens, 12., 2., (lens.width() - 24.).max(4.), 7.),
                 Corner::Capsule,
-                Color::white(0.35),
+                Color::white(0.35 * lens_a),
                 Color::white(0.),
                 vec2(0., 1.),
             );
         }
-        for (n, (icon, label, _)) in tabs.iter().enumerate() {
-            let cx = rect.left() + (n as f32 + 0.5) * tw;
-            let on = n == active || (dragging && n == lens_i);
-            let c = if on { text_color() } else { muted_color() };
-            ui.painter().icon(vec2(cx, rect.center().y - 9.), if on { 21.5 } else { 19.5 }, *icon, c);
-            let cell = sub(rect, n as f32 * tw, 0., tw, rect.height());
-            center(
-                &mut ui,
-                sub(cell, 0., rect.height() * 0.5 + 3., tw, 15.),
-                tr(label),
-                10.,
-                Weight::Medium,
-                c,
-            );
+        let icon_a = (1. - e * 1.5).clamp(0., 1.);
+        if icon_a > 0.01 {
+            for (n, (icon, label, _)) in tabs.iter().enumerate() {
+                let cx = pill.left() + (n as f32 + 0.5) * tw;
+                let on = n == active || (dragging && n == lens_i);
+                let c = (if on { text_color() } else { muted_color() }).alpha(icon_a);
+                ui.painter().icon(vec2(cx, pill.center().y - 9.), if on { 21.5 } else { 19.5 }, *icon, c);
+                let cell = sub(pill, n as f32 * tw, 0., tw, pill.height());
+                center(
+                    &mut ui,
+                    sub(cell, 0., pill.height() * 0.5 + 3., tw, 15.),
+                    tr(label),
+                    10.,
+                    Weight::Medium,
+                    c,
+                );
+            }
         }
-        if r.released && want && p > 0.5 {
+        if e > 0.45 {
+            // The disc: three arcs turning slowly, waveform bars in
+            // the middle.
+            let da = ((e - 0.45) / 0.55).clamp(0., 1.);
+            let c = rect.center();
+            let a0 = now as f32 * 0.9;
+            for i in 0..3 {
+                let start = a0 + i as f32 * std::f32::consts::TAU / 3.;
+                ui.painter().arc(c, 19., 2.6, start, 1.45, Color::white(0.6 * da), Color::white(0.12 * da));
+            }
+            for (i, f) in [0.45f32, 0.8, 1.1, 0.8, 0.45].iter().enumerate() {
+                let pulse = 1. + 0.16 * ((now * 3.2 + i as f64 * 0.9).sin()) as f32;
+                let bx = c.x + (i as f32 - 2.) * 5.5;
+                ui.painter().fill(Rect::from_center_size(vec2(bx, c.y), vec2(2.6, 15. * f * pulse)), Corner::Capsule, accent_color().alpha(da));
+            }
+        }
+        if r.released && want && vis > 0.5 && e < 0.5 {
             // The pointer may already be gone on the release frame; the
             // lens centre is where the finger last showed itself.
-            let px = r.pointer.map_or(self.v.tab_lens_x, |p| p.x);
-            let idx = (((px - rect.left()) / tw).floor() as i32).clamp(0, 2) as usize;
+            let px = r.pointer.map_or(self.v.tab_lens_x, |pt| pt.x);
+            let idx = (((px - pill.left()) / tw).floor() as i32).clamp(0, 2) as usize;
             // A second press on the search begins a new one.
             self.v.focus_search = idx == active && idx == 1;
             self.v.pane = Pane::None;
@@ -419,4 +481,5 @@ impl Desk {
             }
         }
     }
+
 }

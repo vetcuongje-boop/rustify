@@ -154,7 +154,7 @@ pub fn background_bleed(ctx: &mut Context, g: ImageId, color: u32, bleed: f32) {
     let oled = theme_oled();
     let top = if oled { Color::BLACK } else { theme.bg_top.unwrap_or(Color::hex(0x1a1a1a)) };
     let bottom = if oled { Color::BLACK } else { theme.bg_bottom.unwrap_or(Color::hex(0x0a0a0a)) };
-    let glow_col = if oled { Color::TRANSPARENT } else { theme.bg_glow.unwrap_or_else(|| c.fade(0.46)) };
+    let glow_col = if oled { Color::TRANSPARENT } else { theme.bg_glow.unwrap_or_else(|| c.fade(0.25)) };
     let mut p = ctx.background();
     p.gradient(s.expand(bleed), 0., top, bottom, vec2(0.25, 1.));
     if glow_col.a > 0.001 {
